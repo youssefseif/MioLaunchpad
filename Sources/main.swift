@@ -1633,6 +1633,80 @@ final class SearchCapsuleView: NSView {
 // ─────────────────────────────────────────────────────────────
 
 /// Gruppo di una pagina/entry: "Le tue app" oppure "App di sistema".
+// ─────────────────────────────────────────────────────────────
+//  Sfondo: tre modalità selezionabili
+//    "wallpaper" (default) — immagine del desktop pre-sfocata UNA volta,
+//                            un solo layer opaco, nessun effetto live
+//    "glass"               — NSVisualEffectView .behindWindow storico
+//    "solid"               — gradiente scuro opaco
+//
+//  Scelta: variabile d'ambiente LAUNCHPAD_BACKGROUND_MODE (solo test),
+//  poi il default utente `backgroundMode`.
+// ─────────────────────────────────────────────────────────────
+
+enum LaunchpadBackgroundMode: String {
+    case wallpaper
+    case glass
+    case solid
+
+    static var selected: LaunchpadBackgroundMode {
+        for raw in [ProcessInfo.processInfo.environment["LAUNCHPAD_BACKGROUND_MODE"],
+                    UserDefaults.standard.string(forKey: "backgroundMode")] {
+            if let raw, let mode = LaunchpadBackgroundMode(rawValue: raw.lowercased()) { return mode }
+        }
+        return .wallpaper
+    }
+}
+
+/// Sfondo statico: si comporta come il vecchio material per i click.
+class StaticBackdropView: NSView {
+    override func mouseDown(with event: NSEvent) {
+        NotificationCenter.default.post(name: .closeLaunchpad, object: nil)
+    }
+    override func rightMouseDown(with event: NSEvent) {
+        NotificationCenter.default.post(name: .showContextMenu, object: event)
+    }
+}
+
+/// Gradiente scuro opaco: nessun blur, nessuna trasparenza a schermo intero.
+final class SolidBackdropView: StaticBackdropView {
+    override func makeBackingLayer() -> CALayer { CAGradientLayer() }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        guard let g = layer as? CAGradientLayer else { return }
+        g.colors = [NSColor(srgbRed: 0.055, green: 0.067, blue: 0.110, alpha: 1).cgColor,
+                    NSColor(srgbRed: 0.100, green: 0.120, blue: 0.190, alpha: 1).cgColor,
+                    NSColor(srgbRed: 0.030, green: 0.040, blue: 0.070, alpha: 1).cgColor]
+        g.locations = [0, 0.45, 1]
+        g.startPoint = CGPoint(x: 0.5, y: 1)
+        g.endPoint = CGPoint(x: 0.5, y: 0)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) non usato") }
+    override var isOpaque: Bool { true }
+}
+
+/// Immagine del desktop già sfocata e scurita: un solo layer opaco con
+/// contents statico. Niente material: il WindowServer non ricalcola nulla.
+final class WallpaperBackdropView: StaticBackdropView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.contentsGravity = .resize
+        layer?.isOpaque = true
+        layer?.backgroundColor = NSColor.black.cgColor
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) non usato") }
+    override var isOpaque: Bool { true }
+
+    func setImage(_ image: CGImage) {
+        layer?.contents = image
+    }
+}
+
 private enum EntryGroup {
     case user
     case system
@@ -1641,7 +1715,11 @@ private enum EntryGroup {
 final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
                                        NSCollectionViewDataSource, NSCollectionViewDelegateFlowLayout,
                                        AppCellDelegate {
-    private var visualEffectView: LaunchpadBackgroundView!
+    /// Radice dei contenuti (spazio coordinate di menu, pannelli, hit test).
+    private var backgroundView: NSView!
+    /// Solo in modalità "glass": il vecchio NSVisualEffectView.
+    private var glassBackground: LaunchpadBackgroundView?
+    private var solidBackdrop: SolidBackdropView?
     private var pageContainerView: NSView!
     private var stripView: NSView!
     private var dotsStackView: NSStackView!
@@ -2101,18 +2179,40 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
         let visible = window.convertFromScreen(window.screen?.visibleFrame ?? screenRect)
         let width = screenRect.width
 
-        visualEffectView = LaunchpadBackgroundView(frame: NSRect(origin: .zero, size: screenRect.size))
-        visualEffectView.material = .underWindowBackground
-        visualEffectView.blendingMode = .behindWindow
-        visualEffectView.state = .active
-        window.contentView = visualEffectView
+        let backgroundMode = LaunchpadBackgroundMode.selected
+        // Vetro live = finestra trasparente; gli sfondi statici sono opachi.
+        window.isOpaque = (backgroundMode != .glass)
+        if backgroundMode != .glass { window.backgroundColor = .black }
 
-        // Sfondo riconoscibile ma leggermente scurito.
-        let dim = DimOverlayView(frame: visualEffectView.bounds)
-        dim.autoresizingMask = [.width, .height]
-        dim.wantsLayer = true
-        dim.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.18).cgColor
-        visualEffectView.addSubview(dim)
+        let backdrop: NSView
+        switch backgroundMode {
+        case .glass:
+            // Percorso storico, invariato: blur live del desktop.
+            let glass = LaunchpadBackgroundView(frame: NSRect(origin: .zero, size: screenRect.size))
+            glass.material = .underWindowBackground
+            glass.blendingMode = .behindWindow
+            glass.state = .active
+            // Velo scuro separato: nel glass resta un layer a parte.
+            let dim = DimOverlayView(frame: glass.bounds)
+            dim.autoresizingMask = [.width, .height]
+            dim.wantsLayer = true
+            dim.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.18).cgColor
+            glass.addSubview(dim)
+            glassBackground = glass
+            backdrop = glass
+        case .wallpaper:
+            // Il renderer dell'immagine arriva al passo 2: intanto gradiente
+            // opaco, mai il blur live.
+            let solid = SolidBackdropView(frame: NSRect(origin: .zero, size: screenRect.size))
+            solidBackdrop = solid
+            backdrop = solid
+        case .solid:
+            let solid = SolidBackdropView(frame: NSRect(origin: .zero, size: screenRect.size))
+            solidBackdrop = solid
+            backdrop = solid
+        }
+        window.contentView = backdrop
+        backgroundView = backdrop
 
         // Capsula di ricerca: 240 × 32, centrata, 28 pt dal bordo utile.
         let searchW: CGFloat = 240
@@ -2145,7 +2245,7 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
         searchCapsule.frame = NSRect(x: (width - searchW) / 2,
                                      y: visible.maxY - 28 - searchH,
                                      width: searchW, height: searchH)
-        visualEffectView.addSubview(searchCapsule)
+        backgroundView.addSubview(searchCapsule)
 
         sectionLabel = NSTextField(labelWithString: "")
         sectionLabel.frame = NSRect(x: 0, y: searchCapsule.frame.minY - 24,
@@ -2153,7 +2253,7 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
         sectionLabel.alignment = .center
         sectionLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
         sectionLabel.textColor = NSColor.white.withAlphaComponent(0.45)
-        visualEffectView.addSubview(sectionLabel)
+        backgroundView.addSubview(sectionLabel)
 
         // Pallini 20 pt sopra il bordo inferiore della zona utile (sopra il Dock).
         dotsStackView = NSStackView(frame: NSRect(x: 0, y: visible.minY + 20,
@@ -2161,14 +2261,14 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
         dotsStackView.orientation = .horizontal
         dotsStackView.alignment = .centerY
         dotsStackView.spacing = 14
-        visualEffectView.addSubview(dotsStackView)
+        backgroundView.addSubview(dotsStackView)
 
         emptyLabel = NSTextField(labelWithString: "")
         emptyLabel.alignment = .center
         emptyLabel.font = NSFont.systemFont(ofSize: 17, weight: .medium)
         emptyLabel.textColor = NSColor.white.withAlphaComponent(0.7)
         emptyLabel.isHidden = true
-        visualEffectView.addSubview(emptyLabel)
+        backgroundView.addSubview(emptyLabel)
 
         let gridTop = sectionLabel.frame.minY - 10
         let gridBottom = dotsStackView.frame.maxY + 22
@@ -2178,7 +2278,7 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
                                                  width: pageWidth, height: pageHeight))
         pageContainerView.wantsLayer = true
         pageContainerView.layer?.masksToBounds = true
-        visualEffectView.addSubview(pageContainerView)
+        backgroundView.addSubview(pageContainerView)
 
         emptyLabel.frame = NSRect(x: 0, y: pageHeight / 2 - 20, width: width, height: 40)
 
@@ -2193,13 +2293,13 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
         leftArrow.frame = NSRect(x: 18, y: pageHeight / 2 - 22, width: 44, height: 44)
         leftArrow.onTap = { [weak self] in self?.turnPage(direction: -1) }
         leftArrow.alphaValue = 0
-        visualEffectView.addSubview(leftArrow)
+        backgroundView.addSubview(leftArrow)
 
         rightArrow = ArrowView(pointsLeft: false)
         rightArrow.frame = NSRect(x: pageWidth - 62, y: pageHeight / 2 - 22, width: 44, height: 44)
         rightArrow.onTap = { [weak self] in self?.turnPage(direction: 1) }
         rightArrow.alphaValue = 0
-        visualEffectView.addSubview(rightArrow)
+        backgroundView.addSubview(rightArrow)
 
         rebuildPagesUI()
         animateOpen()
@@ -2207,7 +2307,7 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
 
     /// Apertura: contenuto da 1.08 a 1 con dissolvenza, 0.25 s easeOut.
     private func animateOpen() {
-        guard let layer = visualEffectView.layer else { return }
+        guard let layer = backgroundView.layer else { return }
         layer.transform = CATransform3DIdentity
         layer.opacity = 1
         let scale = CABasicAnimation(keyPath: "transform.scale")
@@ -2902,7 +3002,7 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
     }
 
     private func openFolderPanel(_ folder: FolderItem) {
-        guard folderPanel == nil, visualEffectView != nil else { return }
+        guard folderPanel == nil, backgroundView != nil else { return }
         stopKeyRepeat()
         cancelPageAnimation()
         // Solo l'icona (quadrato arrotondato), non la cella col nome.
@@ -2923,21 +3023,21 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
         panel.onRename = { [weak self] newName in self?.renameFolder(folder.id, to: newName) }
         panel.onDragState = { [weak self] dragging in self?.isDragging = dragging }
         folderPanel = panel
-        panel.present(in: visualEffectView)
+        panel.present(in: backgroundView)
         panel.focusContents()
         // L'icona in griglia sparisce mentre la sua forma diventa il pannello.
         hit?.cell.setIconMorphHidden(true, duration: 0.22)
     }
 
     /// Icona di una cartella nella griglia corrente, in coordinate di
-    /// `visualEffectView`, insieme alla cella che la disegna.
+    /// `backgroundView`, insieme alla cella che la disegna.
     private func folderIconLocation(_ id: UUID) -> (rect: NSRect, cell: AppCell)? {
         guard let cv = collectionView, currentPage >= 0, currentPage < allPages.count else { return nil }
         let key = "folder:" + id.uuidString
         guard let idx = allPages[currentPage].firstIndex(where: { entryKey($0) == key }),
               let cell = cv.item(at: IndexPath(item: idx, section: 0)) as? AppCell,
               cell.iconRectInCell.width > 1 else { return nil }
-        return (visualEffectView.convert(cell.iconRectInCell, from: cell.view), cell)
+        return (backgroundView.convert(cell.iconRectInCell, from: cell.view), cell)
     }
 
     private func refreshFolderPanel() {
@@ -2960,8 +3060,8 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
         dissolve.target = self
         dissolve.representedObject = folder.id.uuidString
         menu.addItem(dissolve)
-        let point = visualEffectView.convert(event.locationInWindow, from: nil)
-        menu.popUp(positioning: nil, at: point, in: visualEffectView)
+        let point = backgroundView.convert(event.locationInWindow, from: nil)
+        menu.popUp(positioning: nil, at: point, in: backgroundView)
     }
 
     @objc private func renameFolderFromMenu(_ sender: NSMenuItem) {
@@ -3010,8 +3110,8 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
         let quit = NSMenuItem(title: "Esci da MioLaunchpad", action: #selector(closeLaunchpad), keyEquivalent: "")
         quit.target = self
         menu.addItem(quit)
-        let point = visualEffectView.convert(event.locationInWindow, from: nil)
-        menu.popUp(positioning: nil, at: point, in: visualEffectView)
+        let point = backgroundView.convert(event.locationInWindow, from: nil)
+        menu.popUp(positioning: nil, at: point, in: backgroundView)
     }
 
     @objc private func toggleJiggle() { setJiggle(!jiggling) }
@@ -3027,7 +3127,7 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
 
     @objc func closeLaunchpad() {
         stopKeyRepeat()
-        if let layer = visualEffectView.layer, layer.animation(forKey: "launchpadClose") == nil {
+        if let layer = backgroundView.layer, layer.animation(forKey: "launchpadClose") == nil {
             let scale = CABasicAnimation(keyPath: "transform.scale")
             scale.fromValue = 1.0
             scale.toValue = 1.08
