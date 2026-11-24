@@ -1,4 +1,5 @@
 import Cocoa
+import CoreImage
 import QuartzCore
 
 // ─────────────────────────────────────────────────────────────
@@ -1658,6 +1659,143 @@ enum LaunchpadBackgroundMode: String {
     }
 }
 
+/// Rende lo sfondo del desktop una volta sola: scala come fa il sistema,
+/// sfoca, applica velo 18% e tinta, restituisce un CGImage opaco.
+/// Cache per display; si ricostruisce solo se URL, data di modifica,
+/// dimensione in pixel o opzioni di scala cambiano.
+enum WallpaperBackground {
+    private struct Cached {
+        let key: String
+        let image: CGImage?
+    }
+
+    private static var cache: [CGDirectDisplayID: Cached] = [:]
+    private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    private static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
+    /// Raggio della sfocatura in punti: tarato per somigliare al material
+    /// .underWindowBackground del vecchio percorso "glass".
+    private static let blurPoints: CGFloat = 34
+    /// Velo scuro e tinta chiara cotti nell'immagine (prima erano due layer).
+    private static let dimAlpha: CGFloat = 0.18
+    private static let tintAlpha: CGFloat = 0.035
+
+    static func image(for screen: NSScreen) -> CGImage? {
+        let displayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+        let scale = screen.backingScaleFactor
+        let pixelSize = CGSize(width: (screen.frame.width * scale).rounded(),
+                               height: (screen.frame.height * scale).rounded())
+        let url = NSWorkspace.shared.desktopImageURL(for: screen)
+        var modified: TimeInterval = 0
+        if let url, let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+           let date = attrs[.modificationDate] as? Date {
+            modified = date.timeIntervalSince1970
+        }
+        let options = NSWorkspace.shared.desktopImageOptions(for: screen) ?? [:]
+        let scaling = (options[.imageScaling] as? NSNumber)?.intValue ?? 3
+        let clipping = (options[.allowClipping] as? NSNumber)?.boolValue ?? false
+        let fillColor = (options[.fillColor] as? NSColor) ?? .black
+        let key = "\(url?.path ?? "-")|\(modified)|\(Int(pixelSize.width))x\(Int(pixelSize.height))"
+            + "|\(scaling)|\(clipping)|\(fillColor)"
+
+        if let cached = cache[displayID], cached.key == key { return cached.image }
+        let image = url.flatMap {
+            render(url: $0, pointsSize: screen.frame.size, pixelSize: pixelSize,
+                   scaling: scaling, clipping: clipping, fillColor: fillColor)
+        }
+        cache[displayID] = Cached(key: key, image: image)
+        return image
+    }
+
+    private static func render(url: URL, pointsSize: CGSize, pixelSize: CGSize,
+                               scaling: Int, clipping: Bool, fillColor: NSColor) -> CGImage? {
+        guard let source = NSImage(contentsOf: url) else { return nil }
+        var proposed = NSRect(origin: .zero, size: source.size)
+        guard let cg = source.cgImage(forProposedRect: &proposed, context: nil, hints: nil),
+              cg.width > 1, cg.height > 1 else { return nil }
+
+        // Buffer ridotto: la sfocatura costa poco e l'immagine resta identica.
+        let factor = min(1, 1280 / max(pixelSize.width, pixelSize.height))
+        let smallSize = CGSize(width: max(1, (pixelSize.width * factor).rounded()),
+                               height: max(1, (pixelSize.height * factor).rounded()))
+        guard let small = makeContext(smallSize) else { return nil }
+        small.interpolationQuality = .high
+        small.setFillColor(fillColor.cgColor)
+        small.fill(CGRect(origin: .zero, size: smallSize))
+        draw(cg, into: small, target: CGRect(origin: .zero, size: smallSize),
+             scaling: scaling, clipping: clipping)
+        guard let smallImage = small.makeImage() else { return nil }
+
+        // Clamp ai bordi prima del blur: nessun alone trasparente sul perimetro.
+        let radius = max(1, blurPoints * (smallSize.width / max(pointsSize.width, 1)))
+        let ext = CGRect(origin: .zero, size: smallSize)
+        let blurred = CIImage(cgImage: smallImage)
+            .clampedToExtent()
+            .applyingGaussianBlur(sigma: radius)
+            .cropped(to: ext)
+        guard let blurredImage = ciContext.createCGImage(blurred, from: ext) else { return nil }
+
+        guard let full = makeContext(pixelSize) else { return nil }
+        let fullRect = CGRect(origin: .zero, size: pixelSize)
+        full.interpolationQuality = .high
+        full.setFillColor(fillColor.cgColor)
+        full.fill(fullRect)
+        full.draw(blurredImage, in: fullRect)
+        full.setFillColor(NSColor.black.withAlphaComponent(dimAlpha).cgColor)
+        full.fill(fullRect)
+        full.setFillColor(NSColor.white.withAlphaComponent(tintAlpha).cgColor)
+        full.fill(fullRect)
+        return full.makeImage()
+    }
+
+    private static func makeContext(_ size: CGSize) -> CGContext? {
+        CGContext(data: nil, width: Int(size.width), height: Int(size.height),
+                  bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace,
+                  bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue)
+    }
+
+    /// NSImageScaling: 0 proporzionale, 1 stira, 2 centro, 3 proporzionale.
+    /// `allowClipping` acceso = riempi (cover), spento = adatta (contain).
+    private static func draw(_ image: CGImage, into ctx: CGContext, target: CGRect,
+                             scaling: Int, clipping: Bool) {
+        let src = CGSize(width: image.width, height: image.height)
+        let srcAspect = src.width / src.height
+        let dstAspect = target.width / target.height
+        var rect = target
+
+        switch scaling {
+        case 1:                                     // stira
+            break
+        case 2:                                     // centro, dimensione nativa
+            rect = CGRect(x: target.midX - src.width / 2, y: target.midY - src.height / 2,
+                          width: src.width, height: src.height)
+        default:
+            if clipping {                           // riempi: taglia i lati lunghi
+                if srcAspect > dstAspect {
+                    let w = target.height * srcAspect
+                    rect = CGRect(x: target.midX - w / 2, y: target.minY, width: w, height: target.height)
+                } else {
+                    let h = target.width / srcAspect
+                    rect = CGRect(x: target.minX, y: target.midY - h / 2, width: target.width, height: h)
+                }
+            } else {                                // adatta: lascia il colore di riempimento
+                if srcAspect > dstAspect {
+                    let h = target.width / srcAspect
+                    rect = CGRect(x: target.minX, y: target.midY - h / 2, width: target.width, height: h)
+                } else {
+                    let w = target.height * srcAspect
+                    rect = CGRect(x: target.midX - w / 2, y: target.minY, width: w, height: target.height)
+                }
+            }
+        }
+
+        ctx.saveGState()
+        ctx.clip(to: target)
+        ctx.draw(image, in: rect)
+        ctx.restoreGState()
+    }
+}
+
 /// Sfondo statico: si comporta come il vecchio material per i click.
 class StaticBackdropView: NSView {
     override func mouseDown(with event: NSEvent) {
@@ -1720,6 +1858,7 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
     /// Solo in modalità "glass": il vecchio NSVisualEffectView.
     private var glassBackground: LaunchpadBackgroundView?
     private var solidBackdrop: SolidBackdropView?
+    private var wallpaperBackdrop: WallpaperBackdropView?
     private var pageContainerView: NSView!
     private var stripView: NSView!
     private var dotsStackView: NSStackView!
@@ -2201,11 +2340,19 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
             glassBackground = glass
             backdrop = glass
         case .wallpaper:
-            // Il renderer dell'immagine arriva al passo 2: intanto gradiente
-            // opaco, mai il blur live.
-            let solid = SolidBackdropView(frame: NSRect(origin: .zero, size: screenRect.size))
-            solidBackdrop = solid
-            backdrop = solid
+            // Immagine del desktop già sfocata e scurita: un layer opaco.
+            if let screen = window.screen ?? NSScreen.main,
+               let image = WallpaperBackground.image(for: screen) {
+                let view = WallpaperBackdropView(frame: NSRect(origin: .zero, size: screenRect.size))
+                view.setImage(image)
+                wallpaperBackdrop = view
+                backdrop = view
+            } else {
+                // Wallpaper assente o illeggibile: gradiente, mai il blur live.
+                let solid = SolidBackdropView(frame: NSRect(origin: .zero, size: screenRect.size))
+                solidBackdrop = solid
+                backdrop = solid
+            }
         case .solid:
             let solid = SolidBackdropView(frame: NSRect(origin: .zero, size: screenRect.size))
             solidBackdrop = solid
