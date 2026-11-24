@@ -571,6 +571,12 @@ final class AppCell: NSCollectionViewItem {
     private var baseIconFrame = NSRect.zero
     private var model: LaunchpadEntry?
     private var tracking: NSTrackingArea?
+    private var hovering = false
+    private var jigglingHere = false
+    /// Rasterizzazione statica: un solo texture per cella invece di 4-5 layer.
+    /// Si spegne quando la cella si anima (hover, jiggle, drop, morph).
+    private static let rasterizationEnabled =
+        ProcessInfo.processInfo.environment["LAUNCHPAD_RASTERIZE"] != "0"
     /// Nel pannello cartella le icone hanno la stessa dimensione della griglia.
     var iconSizeOverride: CGFloat?
 
@@ -622,6 +628,7 @@ final class AppCell: NSCollectionViewItem {
     override func prepareForReuse() {
         super.prepareForReuse()
         stopJiggle()
+        hovering = false
         folderView.alphaValue = 1
         iconView.layer?.transform = CATransform3DIdentity
         badge.isHidden = true
@@ -632,6 +639,7 @@ final class AppCell: NSCollectionViewItem {
         view.layer?.backgroundColor = nil
         (view as? CellContainerView)?.onRightClick = nil
         delegate = nil
+        updateRasterization()
     }
 
     override func viewDidLayout() {
@@ -654,6 +662,16 @@ final class AppCell: NSCollectionViewItem {
         nameLabel.font = NSFont.systemFont(ofSize: 13, weight: .regular)
         nameLabel.frame = NSRect(x: 4, y: labelY, width: width - 8, height: labelHeight)
         badge.frame = NSRect(x: baseIconFrame.minX - 4, y: baseIconFrame.maxY - 20, width: 20, height: 20)
+        updateRasterization()
+    }
+
+    /// Cella ferma = un solo layer rasterizzato alla scala del display.
+    private func updateRasterization() {
+        guard let layer = view.layer else { return }
+        let canRasterize = Self.rasterizationEnabled
+            && !dropActive && !hovering && !jigglingHere && folderView.alphaValue >= 1
+        layer.shouldRasterize = canRasterize
+        if canRasterize { layer.rasterizationScale = view.window?.backingScaleFactor ?? 2 }
     }
 
     func configure(with model: LaunchpadEntry, delegate: AppCellDelegate, selected: Bool) {
@@ -689,6 +707,7 @@ final class AppCell: NSCollectionViewItem {
         if jiggling { startJiggle() } else { stopJiggle() }
         setSelectedRing(selected)
         setPressed(false)
+        updateRasterization()
     }
 
     /// Stato “premuto” al mouseDown: l'icona si attenua, senza bordi di selezione.
@@ -715,6 +734,7 @@ final class AppCell: NSCollectionViewItem {
         fade.duration = duration
         fade.timingFunction = CAMediaTimingFunction(name: hidden ? .easeIn : .easeOut)
         layer.add(fade, forKey: "iconMorph")
+        updateRasterization()
     }
 
     static func deletable(_ app: AppItem) -> Bool {
@@ -753,6 +773,7 @@ final class AppCell: NSCollectionViewItem {
     func setDropTarget(_ on: Bool) {
         guard baseIconFrame != .zero, on != dropActive else { return }
         dropActive = on
+        updateRasterization()
         let target = on ? scaledIconFrame : baseIconFrame
         if on {
             dropBackdrop.frame = dropBackdropFrame
@@ -770,6 +791,7 @@ final class AppCell: NSCollectionViewItem {
         }, completionHandler: { [weak self] in
             guard let self, !self.dropActive else { return }
             self.dropBackdrop.isHidden = true
+            self.updateRasterization()
         })
     }
 
@@ -809,6 +831,8 @@ final class AppCell: NSCollectionViewItem {
     // — Hover con zoom leggero —
     override func mouseEntered(with event: NSEvent) {
         guard let d = delegate, !d.isJiggling, !dropActive else { return }
+        hovering = true
+        updateRasterization()
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.12
             var f = baseIconFrame.insetBy(dx: -5, dy: -5)
@@ -819,15 +843,21 @@ final class AppCell: NSCollectionViewItem {
     }
     override func mouseExited(with event: NSEvent) {
         guard !dropActive else { return }
-        NSAnimationContext.runAnimationGroup { ctx in
+        NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.12
             iconView.animator().frame = baseIconFrame
             folderView.animator().frame = baseIconFrame
-        }
+        }, completionHandler: { [weak self] in
+            guard let self else { return }
+            self.hovering = false
+            self.updateRasterization()
+        })
     }
 
     // — Jiggle: tremolio stile iOS —
     func startJiggle() {
+        jigglingHere = true
+        updateRasterization()
         for v in [iconView, folderView] as [NSView] {
             if v.layer?.animation(forKey: "jiggle") != nil { continue }
             let wobble = CAKeyframeAnimation(keyPath: "transform.rotation")
@@ -843,6 +873,8 @@ final class AppCell: NSCollectionViewItem {
         folderView.layer?.removeAnimation(forKey: "jiggle")
         iconView.layer?.transform = CATransform3DIdentity
         folderView.layer?.transform = CATransform3DIdentity
+        jigglingHere = false
+        updateRasterization()
     }
 
     // Animazione di lancio: l'icona si espande e svanisce
@@ -1142,6 +1174,10 @@ final class FolderPanelController: NSObject, NSCollectionViewDataSource, NSColle
                            width: size.width, height: size.height)
         host.frame = frame
         layoutPanel()        // pannello, sfondo e contenuto alla stessa misura
+        // Ombra con path esplicito: la forma non viene dedotta dal contenuto.
+        hostLayer.shadowPath = CGPath(roundedRect: host.bounds,
+                                      cornerWidth: panelRadius, cornerHeight: panelRadius,
+                                      transform: nil)
         grid.reloadData()    // prima dell'animazione: dopo, niente lavoro sul main
 
         overlay.removeFromSuperview()
