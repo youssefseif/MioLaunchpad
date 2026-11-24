@@ -40,6 +40,29 @@ Limite noto: in **wallpaper** lo sfondo è l'immagine del desktop, non uno
 screenshot dal vivo: le finestre aperte dietro al launcher non vengono
 sfocate, si vede solo il wallpaper sfocato.
 
+## Preset TrackpadMapper
+
+Nel repo c'è `extra/Configura-TrackpadMapper.command`: doppio click e scrive
+nelle preferenze di TrackpadMapper (`com.trackpadmapper.app`)
+i gesti per MioLaunchpad, dopo aver salvato un backup delle impostazioni
+precedenti sul Desktop.
+
+Imposta:
+- **Swipe ↓ 4 dita** e **Pinch chiudi 4/5 dita** → apre MioLaunchpad;
+- **4 dita ↑** e **Pinch apri 4/5 dita** → chiude MioLaunchpad
+  (`tell application "MioLaunchpad" to quit`);
+- preset bordi: destra = brani, sinistra = libera;
+- interruttore generale attivo.
+
+Il percorso usato è `~/Desktop/MioLaunchpad.app`; se l'app sta altrove:
+
+```sh
+./extra/Configura-TrackpadMapper.command "/Applications/MioLaunchpad.app"
+```
+
+Serve TrackpadMapper installato in `/Applications` e i permessi Accessibilità
+per i gesti a 4-5 dita.
+
 ## Crediti e Ringraziamenti
 - Sviluppato e perfezionato con il supporto di **Anthropic Claude** e **Google Gemini**.
 - Ringraziamento speciale al progetto open-source **Glide** per il supporto alle gesture del trackpad.
