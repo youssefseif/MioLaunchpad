@@ -12,6 +12,34 @@ Un sostituto minimale, fluido e nativo per il Launchpad di macOS, sviluppato in 
 L'applicazione è configurata per essere aperta comodamente tramite gesture a 4 dita grazie all'utility open-source **Glide**. https://github.com/Vatsal057/Glide
 
 
+## Sfondo: tre modalità e costo GPU
+
+La modalità si sceglie con il default `backgroundMode` del bundle:
+
+```sh
+defaults write com.aristotle.miolaunchpad backgroundMode wallpaper   # default
+defaults write com.aristotle.miolaunchpad backgroundMode glass       # vecchio blur live
+defaults write com.aristotle.miolaunchpad backgroundMode solid       # gradiente scuro
+```
+
+- **wallpaper** (default): legge l'immagine del desktop di ogni schermo
+  (`NSWorkspace.desktopImageURL` + `desktopImageOptions`), la scala come fa il
+  sistema (riempi/adatta/stira/centro), la sfoca una volta sola con Core Image
+  (`CIAffineClamp` + `CIGaussianBlur`), cuoce velo 18% e tinta nella stessa
+  immagine e la mostra come layer opaco. La cache per schermo si ricostruisce
+  solo se cambiano URL, data di modifica o dimensione in pixel.
+- **glass**: il vecchio `NSVisualEffectView` (`.underWindowBackground`,
+  `.behindWindow`), cioè blur live di tutto il desktop: ~62% di GPU e ~50% di
+  CPU del WindowServer su M4 Pro (20 core GPU).
+- **solid**: gradiente scuro opaco, nessun effetto.
+
+Per i test si può forzare la modalità senza toccare i default:
+`LAUNCHPAD_BACKGROUND_MODE=wallpaper ./CleanLaunchpad`.
+
+Limite noto: in **wallpaper** lo sfondo è l'immagine del desktop, non uno
+screenshot dal vivo: le finestre aperte dietro al launcher non vengono
+sfocate, si vede solo il wallpaper sfocato.
+
 ## Crediti e Ringraziamenti
 - Sviluppato e perfezionato con il supporto di **Anthropic Claude** e **Google Gemini**.
 - Ringraziamento speciale al progetto open-source **Glide** per il supporto alle gesture del trackpad.
