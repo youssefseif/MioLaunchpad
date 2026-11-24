@@ -42,10 +42,11 @@ sfocate, si vede solo il wallpaper sfocato.
 
 ## Preset TrackpadMapper
 
-Nel repo c'è `extra/Configura-TrackpadMapper.command`: doppio click e scrive
-nelle preferenze di TrackpadMapper (`com.trackpadmapper.app`)
-i gesti per MioLaunchpad, dopo aver salvato un backup delle impostazioni
-precedenti sul Desktop.
+Nel repo c'è `extra/Configura-TrackpadMapper.command`: doppio click, salva un
+backup delle impostazioni precedenti sul Desktop, **chiude** TrackpadMapper,
+scrive i gesti per MioLaunchpad nelle sue preferenze (`com.trackpadmapper.app`)
+e infine lo riapre. La chiusura serve perché TrackpadMapper riscrive le proprie
+preferenze quando esce: scrivendole con l'app aperta il preset verrebbe perso.
 
 Imposta:
 - **Swipe ↓ 4 dita** e **Pinch chiudi 4/5 dita** → apre MioLaunchpad;

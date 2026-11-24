@@ -30,6 +30,35 @@ fi
 
 echo "MioLaunchpad: $APP_PATH"
 
+# TrackpadMapper riscrive le sue preferenze quando esce: va chiuso PRIMA di
+# scriverle, altrimenti all'uscita sovrascrive il preset.
+quit_mapper() {
+  pgrep -x TrackpadMapper >/dev/null 2>&1 || return 0
+  echo "Chiudo TrackpadMapper..."
+  osascript -e 'tell application "TrackpadMapper" to quit' >/dev/null 2>&1 &
+  local op=$!
+  for _ in $(seq 1 12); do            # al massimo ~3 s
+    pgrep -x TrackpadMapper >/dev/null 2>&1 || break
+    kill -0 "$op" 2>/dev/null || break
+    sleep 0.25
+  done
+  kill "$op" 2>/dev/null || true
+  # Ripiego se il quit gentile non è arrivato (permessi Apple Events).
+  if pgrep -x TrackpadMapper >/dev/null 2>&1; then
+    kill $(pgrep -x TrackpadMapper) 2>/dev/null || true
+    for _ in $(seq 1 20); do
+      pgrep -x TrackpadMapper >/dev/null 2>&1 || break
+      sleep 0.25
+    done
+  fi
+  if pgrep -x TrackpadMapper >/dev/null 2>&1; then
+    echo "TrackpadMapper non si chiude: chiudilo a mano e rilancia il preset."
+    exit 1
+  fi
+}
+
+# Backup e chiusura: il backup va preso prima, con l'app ancora com'era.
+
 # Backup delle impostazioni attuali: si può sempre tornare indietro con
 #   defaults import com.trackpadmapper.app <backup>.plist
 BACKUP="$HOME/Desktop/TrackpadMapper-backup-$(date +%Y%m%d-%H%M%S).plist"
@@ -39,6 +68,8 @@ else
   rm -f "$BACKUP"
   echo "Nessuna impostazione precedente da salvare."
 fi
+
+quit_mapper
 
 # Interruttore generale e preset (bordi: dx = brani, sx = libera).
 defaults write "$DOMAIN" trackpadmapper.master.v1 -bool true
@@ -95,12 +126,8 @@ TRIGGERS=${TRIGGERS//__APP__/$APP_PATH}
 hex_of() { printf '%s' "$1" | xxd -p | tr -d '\n'; }
 defaults write "$DOMAIN" trackpadmapper.triggers.v2 -data "$(hex_of "$TRIGGERS")"
 
-# TrackpadMapper rilegge le preferenze alla partenza: se è aperto, riavvialo.
-if pgrep -x TrackpadMapper >/dev/null 2>&1; then
-  kill $(pgrep -x TrackpadMapper) 2>/dev/null || true
-  sleep 1
-  open -a TrackpadMapper
-fi
+# Riapri: legge le preferenze appena scritte.
+open -a TrackpadMapper
 
 echo
 echo "Preset applicato:"
