@@ -2452,13 +2452,14 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
         animateOpen()
     }
 
-    /// Apertura: contenuto da 1.08 a 1 con dissolvenza, 0.25 s easeOut.
+    /// Apertura: si anima SOLO la griglia (dissolvenza + scala 1.04→1, 0.25 s).
+    /// Lo sfondo resta fermo: niente blur ricalcolato a ogni fotogramma.
     private func animateOpen() {
-        guard let layer = backgroundView.layer else { return }
-        layer.transform = CATransform3DIdentity
+        guard let layer = pageContainerView.layer else { return }
         layer.opacity = 1
+        layer.transform = CATransform3DIdentity
         let scale = CABasicAnimation(keyPath: "transform.scale")
-        scale.fromValue = 1.08
+        scale.fromValue = 1.04
         scale.toValue = 1.0
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0
@@ -3274,10 +3275,11 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
 
     @objc func closeLaunchpad() {
         stopKeyRepeat()
-        if let layer = backgroundView.layer, layer.animation(forKey: "launchpadClose") == nil {
+        // Chiusura: stessa regola dell'apertura, si anima solo la griglia.
+        if let layer = pageContainerView.layer, layer.animation(forKey: "launchpadClose") == nil {
             let scale = CABasicAnimation(keyPath: "transform.scale")
             scale.fromValue = 1.0
-            scale.toValue = 1.08
+            scale.toValue = 1.02
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 1
             fade.toValue = 0
@@ -3286,7 +3288,7 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
             group.duration = 0.22
             group.timingFunction = CAMediaTimingFunction(name: .easeIn)
             layer.add(group, forKey: "launchpadClose")
-            layer.transform = CATransform3DMakeScale(1.08, 1.08, 1)
+            layer.transform = CATransform3DMakeScale(1.02, 1.02, 1)
             layer.opacity = 0
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { NSApp.terminate(nil) }
