@@ -1,12 +1,13 @@
 # MioLaunchpad
 
-Un sostituto del Launchpad di macOS, scritto in Swift e AppKit, senza
-dipendenze esterne. Apri, scegli l'app, si chiude. Nel frattempo hai una
-griglia che puoi riordinare, cartelle che crei trascinando un'icona sopra
-un'altra, e la ricerca se inizi a digitare.
+Sostituto del Launchpad di macOS scritto in Swift e AppKit: un solo target
+SwiftPM, nessuna dipendenza esterna, solo framework di sistema (AppKit,
+QuartzCore, Core Image). Si apre a schermo intero su una finestra borderless di
+livello `.floating`, mostra le app installate in una griglia e si chiude alla
+selezione o con Esc.
 
-L'ho fatto perché il Launchpad che c'era prima mi stava stretto: volevo le
-stesse cose ma con più controllo e senza il blur che mi mangiava la GPU.
+L'ho scritto perché il Launchpad di sistema mi stava stretto: volevo la stessa
+interazione, con il controllo sul layout e senza il costo GPU del blur dal vivo.
 
 ## Come si presenta
 
@@ -16,40 +17,40 @@ La pagina delle tue app: 42 icone, 7 colonne per 6 righe.
 
 ![Una cartella aperta](docs/screenshot-cartella.png)
 
-Una cartella aperta. Il pannello cresce dall'icona, e le icone dentro sono
-alla stessa misura di quelle della griglia.
+Una cartella aperta. Il pannello cresce dal rettangolo dell'icona e le icone
+dentro hanno la stessa misura di quelle della griglia.
 
 ![La pagina delle app di sistema](docs/screenshot-app-di-sistema.png)
 
 La pagina delle app di sistema, sopra il wallpaper sfocato.
 
-## Come si usa
+## Interazione
 
-- **42 icone per pagina** (7 colonne per 6 righe). Cambi pagina con lo swipe,
-  con le frecce ‹ › ai lati o con i pallini in basso.
-- **Due gruppi separati**: le tue app e quelle di sistema, ognuno ordinato per
-  data di aggiunta al Mac.
-- **Cartelle**: trascini un'icona sopra un'altra e la cartella è fatta. Si apre
-  con un click, si rinomina o si scioglie dal menu contestuale.
-- **Riordino**: trascini le icone dove vuoi, e il layout resta anche dopo un
-  riavvio.
-- **Modifica layout**: tieni premuto ⌥ (o scegli "Modifica layout" col tasto
-  destro). Le icone tremolano, compare la × per cestinare le app non di sistema.
-- **Ricerca**: inizi a digitare e la griglia si filtra da sola. Esc prima
-  cancella la ricerca, poi esce dal layout, poi chiude tutto.
-- **Tastiera**: frecce per spostarti, Invio per aprire, Esc per uscire.
-- **Multi-monitor**: si apre sullo schermo dove hai il puntatore.
-- **Click e pressione lunga non sono la stessa cosa**: un click apre l'app e
-  chiude subito il launchpad; se tieni premuto per spostare l'icona, la griglia
-  resta aperta.
+- **Griglia** di 42 icone per pagina (7×6) su `NSCollectionView`. Le pagine sono
+  affiancate in un nastro orizzontale (`PageHostView`): lo swipe sposta il frame
+  del nastro, non ricrea le celle.
+- **Due gruppi** separati, app dell'utente e app di sistema, ognuno ordinato per
+  data di aggiunta del bundle.
+- **Cartelle**: trascini un'icona sopra un'altra e la cartella nasce. Si apre
+  con un click, si rinomina e si scioglie dal menu contestuale. Il pannello
+  entra con una trasformazione di layer che parte dal rettangolo dell'icona.
+- **Riordino con drag & drop**; l'ordine e le cartelle finiscono in
+  `~/.classic_launchpad_state.json`.
+- **Modifica layout** con ⌥ tenuto premuto, oppure dal menu contestuale. Le
+  icone oscillano e compare la × per cestinare, solo per le app non di sistema.
+- **Ricerca incrementale**: inizi a digitare e la griglia si filtra. Esc prima
+  svuota la ricerca, poi esce dal layout, poi chiude.
+- **Tastiera**: frecce con ripetizione automatica, Invio per aprire, Esc per
+  uscire.
+- **Multi-monitor**: la finestra si apre sullo schermo sotto il puntatore.
+- **Click e pressione lunga sono eventi diversi**: un `mouseUp` entro 4 pt dal
+  `mouseDown`, senza drag attivo, attiva l'elemento e chiude la finestra. Se il
+  puntatore si muove, la griglia resta aperta e l'icona si sposta.
 
-## Cosa serve
+## Requisiti e compilazione
 
 - macOS 13 o successivo.
-- Gli Xcode Command Line Tools (`xcode-select --install`). Xcode intero non
-  serve.
-
-## Compilare e installare
+- Xcode Command Line Tools (`xcode-select --install`). Xcode intero non serve.
 
 ```sh
 git clone https://github.com/youssefseif/MioLaunchpad.git
@@ -57,10 +58,10 @@ cd MioLaunchpad
 swift build -c release
 ```
 
-Il binario finisce in `.build/release/CleanLaunchpad`.
+Il binario esce in `.build/release/CleanLaunchpad`.
 
-SwiftPM tira fuori un eseguibile, non un'app con la sua icona. Se la vuoi nel
-Finder, il bundle te lo costruisci in tre righe:
+SwiftPM produce un eseguibile, non un bundle. Per averlo nel Finder con la sua
+icona, il bundle va costruito a mano:
 
 ```sh
 APP=~/Applications/MioLaunchpad.app
@@ -70,14 +71,33 @@ codesign -s - -f "$APP"
 open "$APP"
 ```
 
-Il bundle id è `com.aristotle.miolaunchpad`. Se lo cambi, perdi le
-impostazioni già salvate, perché i default sono legati a quel nome.
+Il bundle id è `com.aristotle.miolaunchpad`: è il dominio dei default, quindi
+cambiarlo significa perdere le impostazioni già salvate.
 
-L'ordine delle icone e le cartelle stanno in `~/.classic_launchpad_state.json`.
+## Com'è fatto dentro
 
-## Lo sfondo e quanto costa
+- **Scansione**: `AppScanner` legge `/Applications`, `/System/Applications`,
+  `/System/Applications/Utilities` e `~/Applications` e riconosce i bundle
+  `.app`.
+- **Icone**: `IconStore` le carica su una `DispatchQueue` dedicata con qos
+  `.userInitiated`, risolvendo i symlink prima di chiedere l'icona (Safari in
+  `/Applications` è un collegamento). La cella parte con l'icona generica
+  (`NSImage.applicationIconName`) e si aggiorna in place quando il lotto è
+  pronto: nessun reload della collection view.
+- **Sfondo wallpaper**: pipeline Core Image (`clampedToExtent` +
+  `applyingGaussianBlur` + `cropped`), calcolata su un buffer ridotto a 1280 px
+  sul lato lungo, poi riscalata alla dimensione in pixel dello schermo. Velo
+  scuro al 18% e tinta al 3,5% sono cotti nella stessa `CGImage`. Cache per
+  `CGDirectDisplayID` con chiave `path | mtime | dimensioni | scaling | clipping |
+  fillColor`: si ricostruisce solo quando uno di questi cambia.
+- **Celle**: rasterizzate (`shouldRasterize` alla scala del display) quando sono
+  ferme, spente durante hover, jiggle, drop e morph. Il pannello delle cartelle
+  ha `shadowPath` esplicito per non far dedurre la forma dall'ombra.
+- **Animazione di apertura**: si anima solo `pageContainerView` (fade 0→1 e
+  scala 1,04→1 in 0,25 s). Lo sfondo non cambia dimensione, quindi non
+  ricostruisce il layer.
 
-Lo sfondo ha tre modalità. La scegli con un default del bundle:
+## Sfondo: tre modalità
 
 ```sh
 defaults write com.aristotle.miolaunchpad backgroundMode wallpaper   # default
@@ -85,114 +105,104 @@ defaults write com.aristotle.miolaunchpad backgroundMode glass       # blur dal 
 defaults write com.aristotle.miolaunchpad backgroundMode solid       # gradiente scuro
 ```
 
-**wallpaper** è quella predefinita. Prende l'immagine del desktop di ogni
-schermo (`NSWorkspace.desktopImageURL` e `desktopImageOptions`), la scala come
-fa il sistema (riempi, adatta, stira, centro), la sfoca una volta sola con Core
-Image (`CIAffineClamp` più `CIGaussianBlur`), ci cuoce dentro un velo scuro al
-18% e la tinta, e la mostra come un layer opaco. La copia sfocata resta in cache
-per schermo e si rifà solo se cambiano il percorso, la data di modifica o la
-dimensione in pixel del wallpaper.
+- **wallpaper**: prende `NSWorkspace.desktopImageURL(for:)` e
+  `desktopImageOptions(for:)` di ogni schermo, applica la stessa scalatura del
+  sistema (riempi, adatta, stira, centro, con `allowClipping` che distingue
+  cover e contain), sfoca una volta sola e mostra il risultato come layer
+  opaco.
+- **glass**: il percorso storico, un `NSVisualEffectView` con materiale
+  `.underWindowBackground` e blending `.behindWindow`. Blur dal vivo di tutto il
+  desktop, tenuto come ripiego.
+- **solid**: gradiente scuro opaco, nessun effetto.
 
-**glass** è la strada vecchia: un `NSVisualEffectView` (`.underWindowBackground`,
-`.behindWindow`), cioè blur dal vivo di tutto il desktop. Funziona, ma costa
-caro, ed è rimasta solo come ripiego.
-
-**solid** è un gradiente scuro, niente effetti.
-
-Puoi provare una modalità senza cambiare i default:
+Per provare una modalità senza toccare i default:
 `LAUNCHPAD_BACKGROUND_MODE=wallpaper ./CleanLaunchpad`.
 
-Il difetto di **wallpaper** va detto chiaro: lo sfondo è l'immagine del
-desktop, non una copia dal vivo. Le finestre aperte dietro non le vedi
-sfocate, vedi il wallpaper sfocato.
+Il limite di **wallpaper** è strutturale: la sorgente è l'immagine del desktop,
+non lo screenshot dal vivo. Le finestre aperte dietro non compaiono sfocate.
 
-## Quanto pesa
+## Peso
 
-Numeri misurati sul mio Mac, un M4 Pro da 20 core GPU, con il launchpad aperto
-e fermo:
+Misure fatte sul mio Mac (M4 Pro, 20 core GPU), launchpad aperto e fermo:
 
 | Voce | Valore |
 | --- | --- |
-| Binario | 664 KB sul disco, 672 KB il bundle completo |
+| Binario | 664 KB, 672 KB il bundle completo |
 | Memoria | circa 130 MB di footprint fisico, picco 238 MB al primo disegno |
 | CPU dell'app da fermo | 0% |
 | GPU in wallpaper | 0–0,6% (picco 6%) |
 | GPU in glass | 61–63% (picco 66%) |
 | GPU in solid | 0–0,5% (picco 12%) |
-| GPU nel momento dell'apertura | 38–44% per meno di mezzo secondo |
+| GPU durante l'apertura | 38–44% per meno di 0,5 s |
 | CPU del WindowServer | 5–8% in wallpaper, circa 50% in glass |
 
-Ho letto `Device Utilization %` da `ioreg` ogni mezzo secondo per 20 secondi,
-tre cicli per ogni modalità. Gli fps veri dell'animazione non li ho misurati.
+Metodo: `Device Utilization %` da `ioreg` ogni 0,5 s per 20 s, tre cicli per
+modalità. Gli fps reali dell'animazione non sono misurati, quindi i valori GPU
+descrivono il carico, non la fluidità.
 
-Tradotto: 130 MB e mezzo mega di binario sono nella norma per un'app AppKit che
-tiene in memoria le icone di un centinaio di app e una copia sfocata del
-wallpaper a risoluzione piena. Il numero da tenere d'occhio non è la memoria, è
-la GPU. Per questo il default non è più glass.
+130 MB di footprint per un'app che tiene in RAM le icone di un centinaio di app
+e una copia sfocata del wallpaper a risoluzione piena sono nella norma. Il costo
+da controllare è la GPU, ed è la ragione per cui il default non è più `glass`.
 
-## I gesti del trackpad
+## Gesti del trackpad
 
-I gesti a 4 e 5 dita non sono in questa app: passano da **TrackpadMapper**, un
-programma separato che qui non è incluso. Nel repo c'è
-`extra/Configura-TrackpadMapper.command`, uno script che gli scrive dentro la
-configurazione dei gesti.
+I gesti a 4 e 5 dita non stanno in questa app: li gestisce **TrackpadMapper**,
+un programma separato che qui non è incluso. Nel repo c'è
+`extra/Configura-TrackpadMapper.command`, che gli scrive dentro la
+configurazione.
 
-Doppio click sullo script e succede questo:
+Lo script:
 
-1. salva un backup delle impostazioni attuali sul Desktop;
-2. chiude TrackpadMapper (l'app riscrive le sue preferenze quando esce: se
-   scrivi con l'app aperta, il preset si perde all'uscita);
+1. esporta un backup delle preferenze attuali sul Desktop;
+2. chiude TrackpadMapper (l'app riscrive le sue preferenze all'uscita, quindi
+   scriverle con l'app aperta le fa perdere);
 3. scrive il preset nel dominio `com.trackpadmapper.app`;
 4. riapre TrackpadMapper.
 
-Il preset mette:
+Preset:
 
-- swipe in basso a 4 dita o pinch verso l'interno con 4 o 5 dita: apre
+- swipe in basso a 4 dita, o pinch verso l'interno con 4 o 5 dita: apre
   MioLaunchpad;
-- swipe in alto a 4 dita o pinch verso l'esterno: chiude MioLaunchpad
+- swipe in alto a 4 dita, o pinch verso l'esterno: chiude MioLaunchpad
   (`tell application "MioLaunchpad" to quit`);
 - bordo destro per i brani, bordo sinistro libero;
-- interruttore generale acceso.
+- interruttore generale attivo.
 
-Il percorso di default è `~/Desktop/MioLaunchpad.app`. Se l'app sta altrove,
-glielo passi come argomento:
+Percorso di default: `~/Desktop/MioLaunchpad.app`. Se l'app sta altrove, va
+passato come argomento:
 
 ```sh
 ./extra/Configura-TrackpadMapper.command "/Applications/MioLaunchpad.app"
 ```
 
 TrackpadMapper deve stare in `/Applications` e avere il permesso Accessibilità,
-altrimenti i gesti non partono.
+altrimenti i gesti non vengono consegnati.
 
-## Cose che non vanno
+## Limiti noti
 
-- In modalità **wallpaper** le finestre dietro non vengono sfocate.
-- Non c'è un installer firmato: il bundle te lo costruisci tu e macOS può
-  chiedere conferma al primo avvio.
-- Se un'app non compare nella griglia, quasi sempre sta fuori da `/Applications`
-  o dentro una sottocartella che non guardo.
-- Questa app non tocca il Launchpad di sistema: quello resta dov'è.
+- In modalità **wallpaper** le finestre dietro non sono sfocate.
+- Non c'è un bundle firmato né un installer: il `.app` lo costruisci tu, e
+  macOS può chiedere conferma al primo avvio.
+- Le app fuori dalle quattro cartelle scandite non compaiono nella griglia.
+- L'app non modifica il Launchpad di sistema e non interferisce con il Dock.
 
 ## Come è nato
 
-L'ho scritto io, ma non ho scritto il codice. Ho usato **Freebuff** con
-l'assistente AI (modello DeepSeek V4): io dicevo cosa fare, l'assistente
-scriveva, io provavo l'app e rimandavo indietro i pezzi che non mi piacevano.
-Ogni funzione di questa app l'ho provata sul mio Mac, comprese le misure di GPU
-e memoria che trovi sopra. Il codice non l'ho mai toccato con le mie mani.
+L'app l'ho scritta io, il codice no: ho usato **Freebuff** con l'assistente AI
+(modello DeepSeek V4). Io ho definito cosa doveva fare, provato ogni funzione
+sul mio Mac, misurato GPU e memoria e chiesto di rifare le parti che non
+andavano; l'assistente ha scritto il codice. Il repository è mio e le decisioni
+su cosa entra sono mie. Se trovi qualcosa da migliorare, apri una issue o manda
+una pull request: i suggerimenti sono ben accetti, poi decido io cosa viene
+mergiato.
 
-Detto questo, il progetto è mio: le decisioni su cosa entra e cosa no, le prove,
-gli errori trovati e le richieste di rifare un pezzo sono tutti miei. Se trovi
-qualcosa da migliorare, apri una issue o manda una pull request: sono
-suggerimenti ben accetti, poi decido io cosa entra.
-
-Nessun codice, font o immagine di terzi: solo framework di sistema (AppKit,
-QuartzCore, Core Image). L'aspetto si ispira al Launchpad di macOS, ma non
-contiene niente di Apple: le icone sono quelle delle app già installate sul Mac.
-TrackpadMapper, nominato sopra, è di altri autori e qui non è ridistribuito.
+Nessun codice, font o immagine di terzi: solo framework di sistema. L'aspetto
+si ispira al Launchpad di macOS ma non contiene materiale di Apple: le icone
+sono quelle delle app installate sul Mac. TrackpadMapper, citato sopra, è di
+altri autori e non è ridistribuito qui.
 
 ## Licenza
 
-MIT. Il testo completo sta nel file [LICENSE](LICENSE). Puoi usare, modificare e
-ridistribuire il codice, anche in progetti commerciali, tenendo il mio copyright
+MIT. Il testo completo è nel file [LICENSE](LICENSE): puoi usare, modificare e
+ridistribuire il codice, anche in progetti commerciali, mantenendo il copyright
 e la licenza insieme al codice.
