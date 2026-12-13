@@ -3262,18 +3262,17 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
 
     // — Lancio app con animazione —
     func launch(app: AppItem, fromCell cell: AppCell?) {
-        let open: () -> Void = {
-            let url = URL(fileURLWithPath: app.path).resolvingSymlinksInPath()
-            NSWorkspace.shared.openApplication(at: url,
-                                               configuration: NSWorkspace.OpenConfiguration()) { _, _ in
-                DispatchQueue.main.async { self.closeLaunchpad() }
-            }
-        }
-        if let cell = cell {
-            cell.playLaunchAnimation(completion: open)
-        } else {
-            open()
-        }
+        // Un click confermato (mouseUp entro 4 pt, senza drag): l'app parte e
+        // il launchpad si chiude subito, senza aspettare che l'app finisca di
+        // avviarsi. Premere e tenere premuto per spostare un'icona non arriva
+        // qui (isDragging o distanza > 4 pt bloccano il click), quindi la
+        // griglia resta aperta durante il trascinamento.
+        let url = URL(fileURLWithPath: app.path).resolvingSymlinksInPath()
+        NSWorkspace.shared.openApplication(at: url,
+                                           configuration: NSWorkspace.OpenConfiguration(),
+                                           completionHandler: nil)
+        cell?.playLaunchAnimation(completion: {})
+        closeLaunchpad()
     }
 
     // — Menu contestuale (click destro sullo sfondo) —
