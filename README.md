@@ -49,6 +49,10 @@ La pagina delle app di sistema, sopra il wallpaper sfocato.
 
 ## Requisiti e compilazione
 
+Se non vuoi compilare, il bundle pronto è nella [release v2.0](https://github.com/youssefseif/MioLaunchpad/releases/latest):
+scarica lo zip, scompattalo e sposta l'app dove vuoi. Quella build è arm64,
+quindi solo Apple Silicon.
+
 - macOS 13 o successivo.
 - Xcode Command Line Tools (`xcode-select --install`). Xcode intero non serve.
 
