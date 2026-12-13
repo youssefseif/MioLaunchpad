@@ -8,6 +8,21 @@ un'altra, e la ricerca se inizi a digitare.
 L'ho fatto perché il Launchpad che c'era prima mi stava stretto: volevo le
 stesse cose ma con più controllo e senza il blur che mi mangiava la GPU.
 
+## Come si presenta
+
+![La griglia con le tue app](docs/screenshot-griglia.png)
+
+La pagina delle tue app: 42 icone, 7 colonne per 6 righe.
+
+![Una cartella aperta](docs/screenshot-cartella.png)
+
+Una cartella aperta. Il pannello cresce dall'icona, e le icone dentro sono
+alla stessa misura di quelle della griglia.
+
+![La pagina delle app di sistema](docs/screenshot-app-di-sistema.png)
+
+La pagina delle app di sistema, sopra il wallpaper sfocato.
+
 ## Come si usa
 
 - **42 icone per pagina** (7 colonne per 6 righe). Cambi pagina con lo swipe,
