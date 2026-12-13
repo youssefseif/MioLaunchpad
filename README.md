@@ -69,8 +69,10 @@ icona, il bundle va costruito a mano:
 
 ```sh
 APP=~/Applications/MioLaunchpad.app
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/CleanLaunchpad "$APP/Contents/MacOS/MioLaunchpad"
+cp Packaging/Info.plist "$APP/Contents/"
+cp Packaging/AppIcon.icns "$APP/Contents/Resources/"
 codesign -s - -f "$APP"
 open "$APP"
 ```
