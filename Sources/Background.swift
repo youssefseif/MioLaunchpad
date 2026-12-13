@@ -1,5 +1,6 @@
 import Cocoa
 import CoreImage
+import ImageIO
 import QuartzCore
 
 final class LaunchpadBackgroundView: NSVisualEffectView {
@@ -45,6 +46,51 @@ enum WallpaperBackground {
     }
 
     private static var cache: [CGDirectDisplayID: Cached] = [:]
+
+    /// Cache su disco: la copia sfocata sta in ~/Library/Caches, che non è una
+    /// cartella protetta. Il file del wallpaper si rilegge solo quando la
+    /// chiave cambia, quindi il permesso su Downloads serve una volta sola.
+    private static var diskDirectory: URL? {
+        let fm = FileManager.default
+        guard let base = fm.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        let dir = base.appendingPathComponent("com.aristotle.miolaunchpad", isDirectory: true)
+        if !fm.fileExists(atPath: dir.path) {
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }
+
+    private static func diskKeyURL(_ displayID: CGDirectDisplayID) -> URL? {
+        diskDirectory?.appendingPathComponent("wallpaper-\(displayID).key")
+    }
+
+    private static func diskImageURL(_ displayID: CGDirectDisplayID) -> URL? {
+        diskDirectory?.appendingPathComponent("wallpaper-\(displayID).png")
+    }
+
+    /// Immagine salvata da un avvio precedente, se la chiave coincide.
+    private static func cachedOnDisk(displayID: CGDirectDisplayID, key: String) -> CGImage? {
+        guard let keyURL = diskKeyURL(displayID),
+              let imageURL = diskImageURL(displayID),
+              let stored = try? String(contentsOf: keyURL, encoding: .utf8),
+              stored == key,
+              let source = CGImageSourceCreateWithURL(imageURL as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        return image
+    }
+
+    /// Scrive prima il PNG e poi la chiave: se il salvataggio si interrompe la
+    /// chiave non c'è e al prossimo avvio si rifà il render.
+    private static func storeOnDisk(_ image: CGImage?, displayID: CGDirectDisplayID, key: String) {
+        guard let image,
+              let keyURL = diskKeyURL(displayID),
+              let imageURL = diskImageURL(displayID),
+              let dest = CGImageDestinationCreateWithURL(imageURL as CFURL, "public.png" as CFString, 1, nil)
+        else { return }
+        CGImageDestinationAddImage(dest, image, nil)
+        guard CGImageDestinationFinalize(dest) else { return }
+        try? key.write(to: keyURL, atomically: true, encoding: .utf8)
+    }
     private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
     private static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
@@ -74,11 +120,16 @@ enum WallpaperBackground {
             + "|\(scaling)|\(clipping)|\(fillColor)"
 
         if let cached = cache[displayID], cached.key == key { return cached.image }
+        if let onDisk = cachedOnDisk(displayID: displayID, key: key) {
+            cache[displayID] = Cached(key: key, image: onDisk)
+            return onDisk
+        }
         let image = url.flatMap {
             render(url: $0, pointsSize: screen.frame.size, pixelSize: pixelSize,
                    scaling: scaling, clipping: clipping, fillColor: fillColor)
         }
         cache[displayID] = Cached(key: key, image: image)
+        storeOnDisk(image, displayID: displayID, key: key)
         return image
     }
 
