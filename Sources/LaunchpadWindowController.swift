@@ -1,0 +1,1646 @@
+import Cocoa
+import CoreImage
+import QuartzCore
+
+private enum EntryGroup {
+    case user
+    case system
+}
+
+final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
+                                       NSCollectionViewDataSource, NSCollectionViewDelegateFlowLayout,
+                                       AppCellDelegate {
+    /// Radice dei contenuti (spazio coordinate di menu, pannelli, hit test).
+    private var backgroundView: NSView!
+    /// Solo in modalità "glass": il vecchio NSVisualEffectView.
+    private var glassBackground: LaunchpadBackgroundView?
+    private var solidBackdrop: SolidBackdropView?
+    private var wallpaperBackdrop: WallpaperBackdropView?
+    private var pageContainerView: NSView!
+    private var stripView: NSView!
+    private var dotsStackView: NSStackView!
+    private var sectionLabel: NSTextField!
+    private var emptyLabel: NSTextField!
+    private var leftArrow: ArrowView!
+    private var rightArrow: ArrowView!
+    var searchField: NSTextField!
+    private var searchCapsule: SearchCapsuleView!
+
+    var currentPage = 0
+    var allPages: [[LaunchpadEntry]] = [[]]
+    var originalPages: [[LaunchpadEntry]] = [[]]
+    var systemStartIndex = 0
+    var isSearching = false
+    private var jiggling = false
+    var isJiggling: Bool { jiggling }
+    private var selectedPath: String?
+    private var itemByPath: [String: AppItem] = [:]
+    private var userEntries: [LaunchpadEntry] = []
+    private var systemEntries: [LaunchpadEntry] = []
+    private var folderPanel: FolderPanelController?
+    private var dropTargetKey: String?
+    private var isDragging = false
+    private var pendingClickPoint: NSPoint?
+    private var pendingClickIndex: IndexPath?
+    private var pendingClickCV: PageCollectionView?
+
+    // — Motore di paginazione —
+    // Le pagine sono costruite UNA volta e affiancate in un "nastro": durante
+    // lo swipe si sposta solo il frame del nastro, senza ricreare collection
+    // view né celle. È questo che rende lo scorrimento fluido.
+    private var pagesByIndex: [Int: PageHostView] = [:]
+    private var pageCacheDirty = true
+    private var neighborWarmupScheduled = false
+    private var pageWidth: CGFloat = 1
+    private var pageHeight: CGFloat = 1
+    private var pageOffset: CGFloat = 0
+    private var isAnimatingPage = false
+    private var pageAnimationToken = 0
+    private var lastPageNavTime: TimeInterval = 0
+    private var gestureActive = false
+    private var gestureStartOffset: CGFloat = 0
+    private var gestureDx: CGFloat = 0
+    private var gestureLastDx: CGFloat = 0
+    private var lastDiscreteScroll: TimeInterval = 0
+    private var gestureTimer: Timer?
+    private var keyRepeatTimer: Timer?
+    private var keyRepeatDirection = 0
+    private var lastKeyRepeatEvent: TimeInterval = 0
+
+
+    /// Collection view della pagina corrente (selezione, popover, cestino...)
+    private var collectionView: PageCollectionView? {
+        guard currentPage >= 0, currentPage < allPages.count else { return nil }
+        return pagesByIndex[currentPage]?.collectionView ?? pageHost(for: currentPage)?.collectionView
+    }
+
+    convenience init() {
+        // Schermo sotto il mouse (supporto multi-monitor), non sempre il principale
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main
+        let screenRect = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let window = LaunchpadWindow(contentRect: screenRect, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.level = .floating
+        window.isOpaque = false
+        window.backgroundColor = .clear
+
+        self.init(window: window)
+
+        // Una sola scansione: metadati sul main (veloce), icone in background.
+        rebuildModel()
+        setupUI(screenRect: screenRect)
+
+        // Catch-all sulla finestra: lo scroll arriva qui SEMPRE, qualunque
+        // view sia sotto il cursore.
+        window.onScroll = { [weak self] event in self?.handleScroll(event) }
+        window.onSwipe = { [weak self] event in
+            guard let self, !self.isSearching else { return }
+            if event.deltaX > 0 { self.turnPage(direction: -1) }
+            else if event.deltaX < 0 { self.turnPage(direction: 1) }
+        }
+        IconStore.shared.onIconsReady = { [weak self] _ in self?.iconsDidLoad() }
+
+        NotificationCenter.default.addObserver(self, selector: #selector(closeLaunchpad),
+                                               name: .closeLaunchpad, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(showMenu(_:)),
+                                               name: .showContextMenu, object: nil)
+
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self = self else { return event }
+            return self.handleKeyDown(event) ? nil : event
+        }
+
+        NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak self] event in
+            if event.keyCode == 123 || event.keyCode == 124 { self?.stopKeyRepeat() }
+            return event
+        }
+
+        NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            guard let self = self else { return event }
+            // Come nel Launchpad originale: tenere premuto ⌥ attiva il jiggle
+            self.setJiggle(event.modifierFlags.contains(.option))
+            return event
+        }
+
+        // Lo scroll del trackpad NON passa più da un local monitor: lo prende
+        // sendEvent della finestra (catch-all), così non dipende da quale view
+        // è sotto il cursore. Qui resta solo l'hover per le frecce ‹ ›.
+        NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+            self?.updateArrowHover(x: event.locationInWindow.x)
+            return event
+        }
+
+        // Un click “vero” è un mouseUp entro 4 pt dal mouseDown, senza drag.
+        // Il lancio non può stare in didSelectItemsAt: quello scatta al mouseDown.
+        NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
+            guard let self = self else { return event }
+            self.pendingClickPoint = event.locationInWindow
+            self.pendingClickIndex = nil
+            self.pendingClickCV = nil
+            guard self.folderPanel == nil,
+                  let hit = self.window?.contentView?.hitTest(event.locationInWindow),
+                  !(hit is DeleteBadgeView),
+                  let cv = self.pageCollectionView(at: event.locationInWindow) else { return event }
+            let local = cv.convert(event.locationInWindow, from: nil)
+            let index = cv.indexPathForItem(at: local)
+            self.pendingClickCV = cv
+            self.pendingClickIndex = index
+            if let index = index { (cv.item(at: index) as? AppCell)?.setPressed(true) }
+            return event
+        }
+
+        NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp]) { [weak self] event in
+            guard let self = self else { return event }
+            let down = self.pendingClickPoint
+            let index = self.pendingClickIndex
+            let cv = self.pendingClickCV
+            if let cv = cv, let index = index { (cv.item(at: index) as? AppCell)?.setPressed(false) }
+            self.pendingClickPoint = nil
+            self.pendingClickIndex = nil
+            self.pendingClickCV = nil
+            guard let down = down, !self.isDragging else { return event }
+            let dx = event.locationInWindow.x - down.x
+            let dy = event.locationInWindow.y - down.y
+            let distance = (dx * dx + dy * dy).squareRoot()
+            guard distance < 4 else { return event }
+
+            if let panel = self.folderPanel {
+                if panel.contains(event.locationInWindow) {
+                    panel.handleClick(atWindowPoint: event.locationInWindow)
+                }
+                return event
+            }
+
+            guard let cv = cv, let ip = index else { return event }
+            let page = self.pageIndex(of: cv)
+            guard page == self.currentPage, page >= 0, page < self.allPages.count,
+                  ip.item < self.allPages[page].count else { return event }
+            self.activate(self.allPages[page][ip.item], cell: cv.item(at: ip) as? AppCell)
+            return event
+        }
+
+        // Le icone si caricano in background: la finestra è già visibile.
+        startIconPreload()
+
+    }
+
+    // — Costruzione modello: scansione + stato salvato uniti —
+    //  Due gruppi ordinati e simmetrici: `userEntries` ("Le tue app") e
+    //  `systemEntries` ("App di sistema"). Entrambi possono contenere
+    //  cartelle. Il gruppo di un'entry è quello della lista in cui vive,
+    //  non una proprietà dell'app: trascinare un'app nell'altro gruppo la
+    //  sposta insieme alla cartella che la contiene.
+    private func rebuildModel() {
+        let scan = AppScanner.scan()
+        itemByPath = [:]
+        for app in scan.userApps + scan.systemApps { itemByPath[app.path] = app }
+
+        var used = Set<String>()
+        func claim(_ path: String) -> AppItem? {
+            guard let app = itemByPath[path], !used.contains(path) else { return nil }
+            used.insert(path)
+            return app
+        }
+        // Ordine salvato di un gruppo: app sparite via, cartelle con <2 app
+        // sciolte sul posto (dentro lo stesso gruppo).
+        func merge(_ saved: [LaunchpadStore.SavedEntry]) -> [LaunchpadEntry] {
+            var result: [LaunchpadEntry] = []
+            for entry in saved {
+                if let path = entry.app, let app = claim(path) {
+                    result.append(.app(app))
+                } else if let savedFolder = entry.folder {
+                    let apps = savedFolder.apps.compactMap { claim($0) }
+                    if apps.count >= 2 {
+                        result.append(.folder(FolderItem(id: savedFolder.id,
+                                                         name: savedFolder.name,
+                                                         apps: apps)))
+                    } else if let only = apps.first {
+                        result.append(.app(only))
+                    }
+                }
+            }
+            return result
+        }
+
+        if let saved = LaunchpadStore.shared.load() {
+            userEntries = merge(saved.user)
+            let savedSystem = saved.systemEntries
+                ?? saved.system.map { LaunchpadStore.SavedEntry(app: $0, folder: nil) }
+            systemEntries = merge(savedSystem)
+        } else {
+            // Primo avvio: layout dalla scansione, app per data di aggiunta.
+            userEntries = []
+            systemEntries = []
+        }
+
+        // App nuove (installate dopo l'ultimo avvio): in fondo al loro gruppo.
+        for app in scan.userApps where !used.contains(app.path) {
+            userEntries.append(.app(app))
+            used.insert(app.path)
+        }
+        for app in scan.systemApps where !used.contains(app.path) {
+            systemEntries.append(.app(app))
+            used.insert(app.path)
+        }
+
+        for group in [EntryGroup.user, .system] {
+            for entry in entries(in: group) {
+                if case .folder(let folder) = entry {
+                    IconStore.shared.request(folder.apps.map { $0.path })
+                }
+            }
+        }
+        buildPages()
+        LaunchpadStore.shared.save(user: userEntries, system: systemEntries)
+        currentPage = min(currentPage, allPages.count - 1)
+    }
+
+    /// Impagina i due gruppi (42 per pagina): prima "Le tue app", poi le app
+    /// di sistema, che iniziano sempre su una pagina nuova. `systemStartIndex`
+    /// è il confine fra i due gruppi e viene ricalcolato a ogni modifica.
+    private func buildPages() {
+        let size = GridMetrics.pageSize
+        func chunks(_ list: [LaunchpadEntry]) -> [[LaunchpadEntry]] {
+            stride(from: 0, to: list.count, by: size).map {
+                Array(list[$0..<min($0 + size, list.count)])
+            }
+        }
+        var pages = chunks(userEntries)
+        systemStartIndex = pages.count
+        pages.append(contentsOf: chunks(systemEntries))
+        // Mai una pagina vuota in più: se non c'è niente, una pagina sola.
+        if pages.isEmpty { pages = [[]] }
+        originalPages = pages
+        if !isSearching { allPages = originalPages }
+        pageCacheDirty = true
+    }
+
+    /// Salva e ridisegna dopo una modifica a ordine/cartelle.
+    private func commitModel() {
+        LaunchpadStore.shared.save(user: userEntries, system: systemEntries)
+        buildPages()
+        rebuildPagesUI()
+        refreshFolderPanel()
+    }
+
+    // — Chiavi e indici delle entries —
+
+    private func entryKey(_ entry: LaunchpadEntry) -> String {
+        switch entry {
+        case .app(let app): return app.path
+        case .folder(let folder): return "folder:" + folder.id.uuidString
+        }
+    }
+
+    private func entries(in group: EntryGroup) -> [LaunchpadEntry] {
+        group == .user ? userEntries : systemEntries
+    }
+
+    private func setEntries(_ list: [LaunchpadEntry], in group: EntryGroup) {
+        if group == .user { userEntries = list } else { systemEntries = list }
+    }
+
+    /// Gruppo di una pagina: il confine è `systemStartIndex`.
+    private func group(forPage page: Int) -> EntryGroup? {
+        guard page >= 0, page < allPages.count else { return nil }
+        return page >= systemStartIndex ? .system : .user
+    }
+
+    private func locationOfEntry(key: String) -> (group: EntryGroup, index: Int)? {
+        for group in [EntryGroup.user, .system] {
+            if let index = entries(in: group).firstIndex(where: { entryKey($0) == key }) {
+                return (group, index)
+            }
+        }
+        return nil
+    }
+
+    private func folder(withID id: UUID) -> FolderItem? {
+        for group in [EntryGroup.user, .system] {
+            for entry in entries(in: group) {
+                if case .folder(let folder) = entry, folder.id == id { return folder }
+            }
+        }
+        return nil
+    }
+
+    private func folderLocation(withID id: UUID) -> (group: EntryGroup, index: Int)? {
+        for group in [EntryGroup.user, .system] {
+            if let index = entries(in: group).firstIndex(where: {
+                if case .folder(let folder) = $0 { return folder.id == id }
+                return false
+            }) {
+                return (group, index)
+            }
+        }
+        return nil
+    }
+
+    private func locationOfTopLevel(path: String) -> (group: EntryGroup, index: Int)? {
+        for group in [EntryGroup.user, .system] {
+            if let index = entries(in: group).firstIndex(where: {
+                if case .app(let app) = $0 { return app.path == path }
+                return false
+            }) {
+                return (group, index)
+            }
+        }
+        return nil
+    }
+
+    /// Pagina/cella → gruppo e indice assoluto dentro quel gruppo.
+    private func absoluteIndex(page: Int, item: Int) -> (group: EntryGroup, index: Int)? {
+        guard let group = group(forPage: page) else { return nil }
+        let startPage = group == .user ? 0 : systemStartIndex
+        return (group, min(entries(in: group).count,
+                           (page - startPage) * GridMetrics.pageSize + item))
+    }
+
+    // — Operazioni sulle cartelle —
+
+    /// Crea una cartella nel gruppo del bersaglio; l'app trascinata lascia
+    /// il suo gruppo (anche se è l'altro) e la cartella resta dove sta il
+    /// bersaglio del drop.
+    private func createFolder(target: AppItem, dragged: AppItem) {
+        guard target.path != dragged.path,
+              let targetLoc = locationOfTopLevel(path: target.path),
+              let draggedLoc = locationOfTopLevel(path: dragged.path) else { return }
+        var list = entries(in: targetLoc.group)
+        var targetIndex = targetLoc.index
+        if draggedLoc.group == targetLoc.group {
+            list.remove(at: draggedLoc.index)
+            if draggedLoc.index < targetIndex { targetIndex -= 1 }
+        } else {
+            var source = entries(in: draggedLoc.group)
+            source.remove(at: draggedLoc.index)
+            setEntries(source, in: draggedLoc.group)
+        }
+        list.remove(at: targetIndex)
+        let folder = FolderItem(id: UUID(), name: "Cartella", apps: [target, dragged])
+        list.insert(.folder(folder), at: min(targetIndex, list.count))
+        setEntries(list, in: targetLoc.group)
+        selectedPath = nil
+        commitModel()
+    }
+
+    private func addToFolder(_ folderID: UUID, app: AppItem) {
+        // Valida prima di toccare qualcosa: se la cartella non c'è o l'app è
+        // già dentro, il layout resta invariato.
+        guard let current = folderLocation(withID: folderID),
+              case .folder(let existing) = entries(in: current.group)[current.index],
+              !existing.apps.contains(where: { $0.path == app.path }) else { return }
+
+        if let source = locationOfTopLevel(path: app.path) {
+            var list = entries(in: source.group)
+            list.remove(at: source.index)
+            setEntries(list, in: source.group)
+        }
+        guard let location = folderLocation(withID: folderID) else { return }
+        var list = entries(in: location.group)
+        guard case .folder(var folder) = list[location.index] else { return }
+        folder.apps.append(app)
+        list[location.index] = .folder(folder)
+        setEntries(list, in: location.group)
+        commitModel()
+    }
+
+    /// Toglie un'app dalla cartella e la rimette nella griglia, nello stesso
+    /// gruppo della cartella. Se la cartella resta con una sola app, si scioglie.
+    private func removeAppFromFolder(_ folderID: UUID, app: AppItem) {
+        guard let location = folderLocation(withID: folderID) else { return }
+        var list = entries(in: location.group)
+        guard case .folder(var folder) = list[location.index] else { return }
+        folder.apps.removeAll { $0.path == app.path }
+        list.remove(at: location.index)
+        if folder.apps.count >= 2 {
+            list.insert(.folder(folder), at: min(location.index, list.count))
+        } else {
+            list.insert(contentsOf: folder.apps.map { LaunchpadEntry.app($0) },
+                        at: min(location.index, list.count))
+        }
+        list.append(.app(app))
+        setEntries(list, in: location.group)
+        commitModel()
+    }
+
+    private func dissolveFolder(_ id: UUID) {
+        guard let location = folderLocation(withID: id) else { return }
+        var list = entries(in: location.group)
+        guard case .folder(let folder) = list[location.index] else { return }
+        list.remove(at: location.index)
+        list.insert(contentsOf: folder.apps.map { LaunchpadEntry.app($0) },
+                    at: min(location.index, list.count))
+        setEntries(list, in: location.group)
+        commitModel()
+    }
+
+    private func renameFolder(_ id: UUID, to newName: String) {
+        guard let location = folderLocation(withID: id) else { return }
+        var list = entries(in: location.group)
+        guard case .folder(var folder) = list[location.index] else { return }
+        let clean = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        folder.name = clean.isEmpty ? "Cartella" : clean
+        list[location.index] = .folder(folder)
+        setEntries(list, in: location.group)
+        LaunchpadStore.shared.save(user: userEntries, system: systemEntries)
+        buildPages()
+        refreshBuiltPages()
+        refreshFolderPanel()
+    }
+
+    private func removeAppEverywhere(_ path: String) {
+        for group in [EntryGroup.user, .system] {
+            var result: [LaunchpadEntry] = []
+            for entry in entries(in: group) {
+                switch entry {
+                case .app(let app):
+                    if app.path != path { result.append(entry) }
+                case .folder(var folder):
+                    folder.apps.removeAll { $0.path == path }
+                    if folder.apps.count >= 2 {
+                        result.append(.folder(folder))
+                    } else if let only = folder.apps.first {
+                        result.append(.app(only))
+                    }
+                }
+            }
+            setEntries(result, in: group)
+        }
+        itemByPath.removeValue(forKey: path)
+        commitModel()
+    }
+
+    private func setupUI(screenRect: NSRect) {
+        guard let window = self.window else { return }
+        let visible = window.convertFromScreen(window.screen?.visibleFrame ?? screenRect)
+        let width = screenRect.width
+
+        let backgroundMode = LaunchpadBackgroundMode.selected
+        // Vetro live = finestra trasparente; gli sfondi statici sono opachi.
+        window.isOpaque = (backgroundMode != .glass)
+        if backgroundMode != .glass { window.backgroundColor = .black }
+
+        let backdrop: NSView
+        switch backgroundMode {
+        case .glass:
+            // Percorso storico, invariato: blur live del desktop.
+            let glass = LaunchpadBackgroundView(frame: NSRect(origin: .zero, size: screenRect.size))
+            glass.material = .underWindowBackground
+            glass.blendingMode = .behindWindow
+            glass.state = .active
+            // Velo scuro separato: nel glass resta un layer a parte.
+            let dim = DimOverlayView(frame: glass.bounds)
+            dim.autoresizingMask = [.width, .height]
+            dim.wantsLayer = true
+            dim.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.18).cgColor
+            glass.addSubview(dim)
+            glassBackground = glass
+            backdrop = glass
+        case .wallpaper:
+            // Immagine del desktop già sfocata e scurita: un layer opaco.
+            if let screen = window.screen ?? NSScreen.main,
+               let image = WallpaperBackground.image(for: screen) {
+                let view = WallpaperBackdropView(frame: NSRect(origin: .zero, size: screenRect.size))
+                view.setImage(image)
+                wallpaperBackdrop = view
+                backdrop = view
+            } else {
+                // Wallpaper assente o illeggibile: gradiente, mai il blur live.
+                let solid = SolidBackdropView(frame: NSRect(origin: .zero, size: screenRect.size))
+                solidBackdrop = solid
+                backdrop = solid
+            }
+        case .solid:
+            let solid = SolidBackdropView(frame: NSRect(origin: .zero, size: screenRect.size))
+            solidBackdrop = solid
+            backdrop = solid
+        }
+        window.contentView = backdrop
+        backgroundView = backdrop
+
+        // Capsula di ricerca: 240 × 32, centrata, 28 pt dal bordo utile.
+        let searchW: CGFloat = 240
+        let searchH: CGFloat = 32
+
+        let field = NSTextField(frame: .zero)
+        field.cell = CenteredTextFieldCell(textCell: "")
+        field.delegate = self
+        // La cella nuova nasce non editabile: senza questo il campo non
+        // accetterebbe il focus (primo responder) né la digitazione.
+        field.isEditable = true
+        field.isSelectable = true
+        field.isBordered = false
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.textColor = .white
+        field.font = NSFont.systemFont(ofSize: 15)
+        field.alignment = .left
+        field.cell?.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.cell?.lineBreakMode = .byTruncatingTail
+        field.placeholderAttributedString = NSAttributedString(
+            string: "Cerca",
+            attributes: [.foregroundColor: NSColor.white.withAlphaComponent(0.55),
+                         .font: NSFont.systemFont(ofSize: 15)])
+        searchField = field
+
+        searchCapsule = SearchCapsuleView(field: field, height: searchH)
+        searchCapsule.frame = NSRect(x: (width - searchW) / 2,
+                                     y: visible.maxY - 28 - searchH,
+                                     width: searchW, height: searchH)
+        backgroundView.addSubview(searchCapsule)
+
+        sectionLabel = NSTextField(labelWithString: "")
+        sectionLabel.frame = NSRect(x: 0, y: searchCapsule.frame.minY - 24,
+                                    width: width, height: 16)
+        sectionLabel.alignment = .center
+        sectionLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
+        sectionLabel.textColor = NSColor.white.withAlphaComponent(0.45)
+        backgroundView.addSubview(sectionLabel)
+
+        // Pallini 20 pt sopra il bordo inferiore della zona utile (sopra il Dock).
+        dotsStackView = NSStackView(frame: NSRect(x: 0, y: visible.minY + 20,
+                                                  width: width, height: 8))
+        dotsStackView.orientation = .horizontal
+        dotsStackView.alignment = .centerY
+        dotsStackView.spacing = 14
+        backgroundView.addSubview(dotsStackView)
+
+        emptyLabel = NSTextField(labelWithString: "")
+        emptyLabel.alignment = .center
+        emptyLabel.font = NSFont.systemFont(ofSize: 17, weight: .medium)
+        emptyLabel.textColor = NSColor.white.withAlphaComponent(0.7)
+        emptyLabel.isHidden = true
+        backgroundView.addSubview(emptyLabel)
+
+        let gridTop = sectionLabel.frame.minY - 10
+        let gridBottom = dotsStackView.frame.maxY + 22
+        pageWidth = width
+        pageHeight = max(200, gridTop - gridBottom)
+        pageContainerView = NSView(frame: NSRect(x: 0, y: gridBottom,
+                                                 width: pageWidth, height: pageHeight))
+        pageContainerView.wantsLayer = true
+        pageContainerView.layer?.masksToBounds = true
+        backgroundView.addSubview(pageContainerView)
+
+        emptyLabel.frame = NSRect(x: 0, y: pageHeight / 2 - 20, width: width, height: 40)
+
+        // Il "nastro" con tutte le pagine affiancate: si sposta solo lui.
+        stripView = NSView(frame: NSRect(x: 0, y: 0,
+                                         width: pageWidth * CGFloat(max(1, allPages.count)),
+                                         height: pageHeight))
+        stripView.wantsLayer = true
+        pageContainerView.addSubview(stripView)
+
+        leftArrow = ArrowView(pointsLeft: true)
+        leftArrow.frame = NSRect(x: 18, y: pageHeight / 2 - 22, width: 44, height: 44)
+        leftArrow.onTap = { [weak self] in self?.turnPage(direction: -1) }
+        leftArrow.alphaValue = 0
+        backgroundView.addSubview(leftArrow)
+
+        rightArrow = ArrowView(pointsLeft: false)
+        rightArrow.frame = NSRect(x: pageWidth - 62, y: pageHeight / 2 - 22, width: 44, height: 44)
+        rightArrow.onTap = { [weak self] in self?.turnPage(direction: 1) }
+        rightArrow.alphaValue = 0
+        backgroundView.addSubview(rightArrow)
+
+        rebuildPagesUI()
+        animateOpen()
+    }
+
+    /// Apertura: si anima SOLO la griglia (dissolvenza + scala 1.04→1, 0.25 s).
+    /// Lo sfondo resta fermo: niente blur ricalcolato a ogni fotogramma.
+    private func animateOpen() {
+        guard let layer = pageContainerView.layer else { return }
+        layer.opacity = 1
+        layer.transform = CATransform3DIdentity
+        let scale = CABasicAnimation(keyPath: "transform.scale")
+        scale.fromValue = 1.04
+        scale.toValue = 1.0
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        let group = CAAnimationGroup()
+        group.animations = [scale, fade]
+        group.duration = 0.25
+        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(group, forKey: "launchpadOpen")
+    }
+
+    // — Tastiera: frecce navigano la griglia, Invio lancia, Esc chiude a strati —
+    private func handleKeyDown(_ event: NSEvent) -> Bool {
+        // Con una cartella aperta: Esc chiude solo il pannello, il resto dei
+        // tasti va al campo nome (se in modifica) e non muove le pagine.
+        if let panel = folderPanel {
+            if event.keyCode == 53 {
+                panel.close()
+                return true
+            }
+            return false
+        }
+        switch event.keyCode {
+        case 53: // Esc: ricerca → jiggle → chiudi
+            if isSearching && !searchField.stringValue.isEmpty {
+                searchField.stringValue = ""
+                controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+                window?.makeFirstResponder(pageContainerView)
+                return true
+            } else if jiggling {
+                setJiggle(false)
+                return true
+            } else {
+                closeLaunchpad()
+                return true
+            }
+        case 123, 124, 125, 126: // frecce
+            guard !isSearching else { return false }
+            let horizontal = event.keyCode == 123 || event.keyCode == 124
+            if event.isARepeat && horizontal && selectedPath == nil {
+                // Tasto tenuto premuto: un passo ogni 0.15 s, non uno per
+                // ognuno dei ~30 eventi di auto-repeat al secondo.
+                continueKeyRepeat(event.keyCode)
+            } else {
+                stopKeyRepeat()
+                moveSelectionOrPage(keyCode: event.keyCode)
+            }
+            return true
+        case 36: // Invio: lancia la selezione
+            if let path = selectedPath, let app = itemByPath[path] {
+                launch(app: app, fromCell: nil)
+                return true
+            }
+            return false
+        default:
+            return false
+        }
+    }
+
+    private func moveSelectionOrPage(keyCode: UInt16) {
+        let items = allPages[currentPage]
+        if selectedPath == nil {
+            if keyCode == 123 { turnPage(direction: -1); return }
+            if keyCode == 124 { turnPage(direction: 1); return }
+            if let first = items.first { select(pathOf(first)) }
+            return
+        }
+        guard let idx = items.firstIndex(where: { pathOf($0) == selectedPath }) else {
+            selectedPath = nil
+            return
+        }
+        let col = idx % GridMetrics.columns
+        var target: Int?
+        switch keyCode {
+        case 123: target = col == 0 ? nil : idx - 1          // ← a inizio riga: pagina prima
+        case 124: target = (col == GridMetrics.columns - 1 || idx == items.count - 1) ? nil : idx + 1
+        case 126: target = idx - GridMetrics.columns < 0 ? nil : idx - GridMetrics.columns // ↑
+        case 125: target = idx + GridMetrics.columns >= items.count ? nil : idx + GridMetrics.columns
+        default: break
+        }
+        if let t = target {
+            select(pathOf(items[t]))
+        } else {
+            // Bordo griglia: cambia pagina e seleziona il bordo opposto
+            let dir = (keyCode == 123 || keyCode == 126) ? -1 : 1
+            let old = currentPage
+            turnPage(direction: dir)
+            if currentPage != old {
+                let next = allPages[currentPage]
+                if keyCode == 123, let last = next.last { select(pathOf(last)) }
+                else if let first = next.first { select(pathOf(first)) }
+            }
+        }
+    }
+
+    /// Auto-repeat della freccia: la pagina avanza a passi regolari finché
+    /// il tasto resta giù. Gli eventi di ripetizione non accumulano turni.
+    private func continueKeyRepeat(_ keyCode: UInt16) {
+        keyRepeatDirection = keyCode == 123 ? -1 : 1
+        lastKeyRepeatEvent = ProcessInfo.processInfo.systemUptime
+        guard keyRepeatTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in
+            guard let self, self.keyRepeatDirection != 0 else { return }
+            if ProcessInfo.processInfo.systemUptime - self.lastKeyRepeatEvent > 0.3 {
+                self.stopKeyRepeat()   // keyUp perso: fermati da solo
+                return
+            }
+            self.turnPage(direction: self.keyRepeatDirection)
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        keyRepeatTimer = timer
+    }
+
+    private func stopKeyRepeat() {
+        keyRepeatTimer?.invalidate()
+        keyRepeatTimer = nil
+        keyRepeatDirection = 0
+    }
+
+    private func pathOf(_ cell: LaunchpadEntry) -> String {
+        switch cell {
+        case .app(let a): return a.path
+        case .folder(let f): return "folder:" + f.id.uuidString
+        }
+    }
+
+    private func select(_ path: String) {
+        let old = selectedPath
+        selectedPath = path
+        refreshRing(old: old, new: path)
+    }
+
+    private func refreshRing(old: String?, new: String?) {
+        guard let cv = collectionView else { return }
+        for k in [old, new].compactMap({ $0 }) {
+            if let ip = indexPath(forCellPath: k, in: cv),
+               let cell = cv.item(at: ip) as? AppCell {
+                cell.setSelectedRing(k == selectedPath)
+            }
+        }
+    }
+
+    private func indexPath(forCellPath path: String, in cv: NSCollectionView) -> IndexPath? {
+        let p = pageIndex(of: cv)
+        guard p >= 0, p < allPages.count else { return nil }
+        let items = allPages[p]
+        guard let i = items.firstIndex(where: { pathOf($0) == path }) else { return nil }
+        return IndexPath(item: i, section: 0)
+    }
+
+    // ─────────────────────────────────────────────────────────
+    //  Nastro di pagine
+    // ─────────────────────────────────────────────────────────
+
+    private var maxPageOffset: CGFloat { CGFloat(max(0, allPages.count - 1)) * pageWidth }
+
+    private func applyOffset(_ x: CGFloat) {
+        pageOffset = x
+        var f = stripView.frame
+        f.origin.x = -x
+        stripView.frame = f
+    }
+
+    /// Margini della griglia: compatti per lasciare spazio a icona e nome
+    /// su due righe dentro ogni cella.
+    private var gridInsets: NSEdgeInsets {
+        let side = pageWidth * 0.08
+        return NSEdgeInsets(top: 14, left: side, bottom: 14, right: side)
+    }
+
+    private var gridItemSize: NSSize {
+        let w = floor((pageWidth - gridInsets.left - gridInsets.right) / CGFloat(GridMetrics.columns)) - 1
+        let h = floor((pageHeight - gridInsets.top - gridInsets.bottom) / CGFloat(GridMetrics.rows)) - 1
+        return NSSize(width: max(70, w), height: max(60, h))
+    }
+
+    /// Crea la pagina `index` e la aggancia al nastro, senza caricare le celle.
+    private func makePageHost(_ index: Int) -> PageHostView {
+        let host = PageHostView(pageIndex: index,
+                                frame: NSRect(x: CGFloat(index) * pageWidth, y: 0,
+                                              width: pageWidth, height: pageHeight),
+                                itemSize: gridItemSize, insets: gridInsets,
+                                dataSource: self, delegate: self)
+        stripView.addSubview(host)
+        pagesByIndex[index] = host
+        return host
+    }
+
+    /// Restituisce la pagina `index` (dalla cache quando possibile).
+    @discardableResult
+    private func pageHost(for index: Int) -> PageHostView? {
+        guard index >= 0, index < allPages.count else { return nil }
+        let host = pagesByIndex[index] ?? makePageHost(index)
+        if host.needsReload {
+            host.needsReload = false
+            host.collectionView.reloadData()
+            requestIcons(forPage: index)
+        }
+        return host
+    }
+
+    /// Ricostruisce il nastro quando cambia il MODELLO (ricerca, cartelle,
+    /// drag, cestino). Le view restano in cache finché `allPages` non cambia:
+    /// jiggle e selezione non le distruggono più.
+    func rebuildPagesUI() {
+        stopKeyRepeat()
+        if pageCacheDirty {
+            for (_, host) in pagesByIndex { host.removeFromSuperview() }
+            pagesByIndex.removeAll()
+            pageCacheDirty = false
+        }
+        cancelPageAnimation()
+        gestureActive = false
+        gestureTimer?.invalidate()
+        gestureTimer = nil
+
+        pageWidth = window?.frame.width ?? pageWidth
+        pageHeight = pageContainerView.bounds.height
+        currentPage = min(max(currentPage, 0), max(0, allPages.count - 1))
+
+        stripView.frame = NSRect(x: 0, y: 0,
+                                 width: pageWidth * CGFloat(max(1, allPages.count)),
+                                 height: pageHeight)
+        applyOffset(CGFloat(currentPage) * pageWidth)
+
+        pageHost(for: currentPage)
+        updateDots()
+        updateSectionLabel()
+        emptyLabel.isHidden = !allPages[currentPage].isEmpty
+        prepareNeighbors()
+    }
+
+    // Vecchio nome usato in molti punti (ricerca, jiggle, drag, rescan...).
+    func reloadCurrentPage() { rebuildPagesUI() }
+
+    /// Ridisegna le celle delle pagine già costruite (jiggle) senza buttare
+    /// via né collection view né pagine in cache.
+    private func refreshBuiltPages() {
+        for (_, host) in pagesByIndex where !host.needsReload {
+            host.collectionView.reloadData()
+        }
+    }
+
+    /// Precostruisce una pagina adiacente in idle: la view nasce subito, le
+    /// celle si materializzano al giro successivo del runloop.
+    private func warmPage(_ index: Int) {
+        guard index >= 0, index < allPages.count,
+              pagesByIndex[index] == nil else { return }
+        let host = makePageHost(index)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.pagesByIndex[index] === host, host.needsReload else { return }
+            host.needsReload = false
+            host.collectionView.reloadData()
+            self.requestIcons(forPage: index)
+        }
+    }
+
+    /// Tiene calde le pagine adiacenti: vengono costruite appena dopo il
+    /// cambio pagina, così il tasto successivo non deve costruire nulla.
+    private func prepareNeighbors() {
+        guard !neighborWarmupScheduled else { return }
+        neighborWarmupScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.neighborWarmupScheduled = false
+            self.warmPage(self.currentPage - 1)
+            self.warmPage(self.currentPage + 1)
+        }
+    }
+
+    private func requestIcons(forPage index: Int) {
+        guard index >= 0, index < allPages.count else { return }
+        var paths: [String] = []
+        for cell in allPages[index] {
+            switch cell {
+            case .app(let app): paths.append(app.path)
+            case .folder(let f): paths.append(contentsOf: f.apps.map { $0.path })
+            }
+        }
+        IconStore.shared.request(paths)
+    }
+
+    private func startIconPreload() {
+        requestIcons(forPage: currentPage)
+        IconStore.shared.request(Array(itemByPath.keys))
+    }
+
+    private func iconsDidLoad() {
+        // Se l'utente sta swipando, rimanda: niente lavoro extra sul main
+        // durante un'animazione.
+        if gestureActive || isAnimatingPage {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                self?.iconsDidLoad()
+            }
+            return
+        }
+        for (index, host) in pagesByIndex {
+            if index == currentPage {
+                let cv = host.collectionView
+                for ip in cv.indexPathsForVisibleItems() {
+                    (cv.item(at: ip) as? AppCell)?.refreshIcon()
+                }
+            } else {
+                host.iconsStale = true
+            }
+        }
+    }
+
+    private func refreshIconsIfStale(_ index: Int) {
+        guard let host = pagesByIndex[index], host.iconsStale else { return }
+        host.iconsStale = false
+        // Solo le immagini delle celle già visibili: niente reloadData.
+        for ip in host.collectionView.indexPathsForVisibleItems() {
+            (host.collectionView.item(at: ip) as? AppCell)?.refreshIcon()
+        }
+    }
+
+    private func rubberBand(_ x: CGFloat) -> CGFloat {
+        let limit = pageWidth * 0.35
+        if x < 0 {
+            let d = -x
+            return -(1 - 1 / (d * 0.55 / limit + 1)) * limit
+        }
+        if x > maxPageOffset {
+            let d = x - maxPageOffset
+            return maxPageOffset + (1 - 1 / (d * 0.55 / limit + 1)) * limit
+        }
+        return x
+    }
+
+    /// Invalida i completion handler delle animazioni superate e ferma il
+    /// nastro dove sta il modello (usato dallo swipe e dai rebuild).
+    private func cancelPageAnimation() {
+        pageAnimationToken += 1
+        stripView.layer?.removeAnimation(forKey: "pageSlide")
+        isAnimatingPage = false
+    }
+
+    /// Muove il nastro con Core Animation partendo da ciò che si vede ORA
+    /// (presentation layer): interrompere un turno non produce salti.
+    private func animateStrip(to targetOffset: CGFloat, duration: CFTimeInterval) {
+        guard let layer = stripView.layer else {
+            isAnimatingPage = false
+            applyOffset(targetOffset)
+            return
+        }
+        let fromX = (layer.presentation() ?? layer).position.x
+        applyOffset(targetOffset)              // modello subito a destinazione
+        let toX = -targetOffset + layer.bounds.width * layer.anchorPoint.x
+        guard abs(toX - fromX) > 0.5 else {
+            isAnimatingPage = false
+            return
+        }
+
+        pageAnimationToken += 1
+        let token = pageAnimationToken
+        let slide = CABasicAnimation(keyPath: "position.x")
+        slide.fromValue = fromX
+        slide.toValue = toX
+        slide.duration = duration
+        slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        slide.isRemovedOnCompletion = true
+
+        isAnimatingPage = true
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+            guard let self, self.pageAnimationToken == token else { return }
+            self.isAnimatingPage = false
+            self.applyOffset(targetOffset)
+            self.refreshIconsIfStale(self.currentPage)
+            self.prepareNeighbors()
+        }
+        layer.add(slide, forKey: "pageSlide")
+        CATransaction.commit()
+    }
+
+    /// Scatta alla pagina `index`: il nastro è già disegnato, si muove solo
+    /// la sua posizione. Un nuovo turno interrompe il precedente senza salti.
+    private func snapToPage(_ index: Int, animated: Bool, duration: CFTimeInterval = 0.32) {
+        let oldPage = currentPage
+        let target = min(max(index, 0), max(0, allPages.count - 1))
+        gestureActive = false
+
+        // Già in volo proprio verso questa pagina: lascia finire.
+        if target == oldPage && isAnimatingPage { return }
+
+        let targetOffset = CGFloat(target) * pageWidth
+        pageHost(for: target)   // con la cache calda qui non costruisce nulla
+        currentPage = target
+        if target != oldPage { selectedPath = nil }
+        updateDots()
+        updateSectionLabel()
+        emptyLabel.isHidden = !allPages[target].isEmpty
+        updateArrowHover(x: window?.mouseLocationOutsideOfEventStream.x ?? -1)
+        prepareNeighbors()
+
+        // Un'animazione vera ha senso solo tra pagine adiacenti: per un salto
+        // lungo si arriva subito (le pagine intermedie potrebbero non esserci).
+        guard animated, abs(target - oldPage) <= 1, abs(targetOffset - pageOffset) > 0.5 else {
+            cancelPageAnimation()
+            applyOffset(targetOffset)
+            refreshIconsIfStale(target)
+            return
+        }
+        animateStrip(to: targetOffset, duration: duration)
+    }
+
+    /// Freccia/tasto: nessun turno scartato. Se il precedente è ancora in
+    /// volo si riparte dalla posizione visibile, con durata più corta.
+    func turnPage(direction: Int) {
+        guard allPages.count > 1, folderPanel == nil else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let rapid = isAnimatingPage || now - lastPageNavTime < 0.4
+        lastPageNavTime = now
+        snapToPage(currentPage + direction, animated: true,
+                   duration: rapid ? 0.18 : 0.28)
+    }
+
+    // ─────────────────────────────────────────────────────────
+    //  Swipe del trackpad
+    // ─────────────────────────────────────────────────────────
+
+    func handleScroll(_ event: NSEvent) {
+        // scrollingDeltaX/Y sono già invertiti da macOS secondo "Scorrimento
+        // naturale": il flag dice se l'inversione c'è stata. Normalizziamo
+        // sempre alla direzione delle dita, così la pagina le segue sia con
+        // lo scrolling naturale attivo sia con quello classico.
+        let dx = event.isDirectionInvertedFromDevice
+            ? event.scrollingDeltaX : -event.scrollingDeltaX
+        let dy = event.scrollingDeltaY
+
+        guard !isSearching, allPages.count > 1, folderPanel == nil else { return }
+        // L'inerzia dopo il gesto non deve mai cambiare pagina.
+        guard event.momentumPhase == [] else { return }
+        if event.phase.contains(.mayBegin) { return }
+
+        // IMPORTANTE: l'evento .ended arriva con delta 0 (il dito è già
+        // sollevato). Va gestito PRIMA del filtro sul delta, altrimenti il
+        // gesto resta appeso e non scatta mai alla pagina.
+        if event.phase == .ended || event.phase == .cancelled {
+            if gestureActive { endGesture() }
+            return
+        }
+
+        // Solo gesti chiaramente orizzontali.
+        guard abs(dx) > 0, abs(dx) >= abs(dy) else { return }
+
+        if event.phase == .began {
+            beginGesture()
+            gestureDx = dx
+            gestureLastDx = dx
+            trackDrag()
+        } else if event.phase == .changed {
+            if !gestureActive { beginGesture() }
+            gestureDx += dx
+            gestureLastDx = dx
+            trackDrag()
+        } else if event.phase == [] {
+            // Topo con rotella orizzontale o driver che non manda le fasi:
+            // passo discreto con cooldown.
+            if gestureActive { endGesture() } else { discreteScroll(event, dx: dx) }
+        }
+        // Altre fasi (.stationary, .mayBegin...) si ignorano: NON devono
+        // chiudere un gesto in corso.
+    }
+
+    private func beginGesture() {
+        stopKeyRepeat()
+        cancelPageAnimation()
+        // Se un'animazione era in corso, riallineati alla pagina corrente.
+        applyOffset(CGFloat(currentPage) * pageWidth)
+        gestureActive = true
+        gestureStartOffset = pageOffset
+        gestureDx = 0
+        gestureLastDx = 0
+        restartGestureWatchdog()
+    }
+
+    /// Se il sistema smette di mandare eventi senza .ended, il gesto
+    /// viene comunque chiuso (altrimenti resterebbe appeso a metà).
+    private func restartGestureWatchdog() {
+        gestureTimer?.invalidate()
+        let t = Timer(timeInterval: 0.25, repeats: false) { [weak self] _ in
+            guard let self, self.gestureActive else { return }
+            self.endGesture()
+        }
+        RunLoop.main.add(t, forMode: .common)
+        gestureTimer = t
+    }
+
+    /// La pagina segue le dita. Il trascinamento è limitato alla pagina
+    /// adiacente (una sola pagina per gesto) con rimbalzo elastico ai bordi.
+    private func trackDrag() {
+        guard gestureActive else { return }
+        restartGestureWatchdog()
+        var raw = gestureStartOffset - gestureDx
+        let lower = CGFloat(max(currentPage - 1, 0)) * pageWidth
+        let upper = CGFloat(min(currentPage + 1, allPages.count - 1)) * pageWidth
+        // In mezzo al nastro il gesto si ferma alla pagina adiacente; ai due
+        // bordi assoluti passa oltre e lo gestisce il rimbalzo elastico.
+        if raw < lower { raw = (lower <= 0) ? raw : lower }
+        if raw > upper { raw = (upper >= maxPageOffset) ? raw : upper }
+        applyOffset(rubberBand(raw))
+    }
+
+    private func endGesture() {
+        guard gestureActive else { return }
+        gestureActive = false
+        gestureTimer?.invalidate()
+        gestureTimer = nil
+        let pull = pageOffset - gestureStartOffset
+        let threshold = pageWidth * 0.16
+        let flick = abs(gestureLastDx) > 24 && abs(pull) > 6
+        var target = currentPage
+        // offset che cresce = pagina successiva, offset che cala = precedente
+        if pull > 0 && (pull >= threshold || flick) { target = currentPage + 1 }
+        else if pull < 0 && (pull <= -threshold || flick) { target = currentPage - 1 }
+        snapToPage(target, animated: true)
+    }
+
+    private func discreteScroll(_ event: NSEvent, dx: CGFloat) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastDiscreteScroll > 0.28, abs(dx) > 2.5 else { return }
+        lastDiscreteScroll = now
+        turnPage(direction: dx > 0 ? -1 : 1)
+    }
+
+    private func updateArrowHover(x: CGFloat) {
+        let w = window?.frame.width ?? pageWidth
+        let showLeft = x <= 92 && currentPage > 0
+        let showRight = x >= w - 92 && currentPage < allPages.count - 1
+        fade(leftArrow, to: showLeft ? 1 : 0)
+        fade(rightArrow, to: showRight ? 1 : 0)
+    }
+
+    private func fade(_ v: NSView?, to alpha: CGFloat) {
+        guard let v, abs(v.alphaValue - alpha) > 0.02 else { return }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.16
+            v.animator().alphaValue = alpha
+        }
+    }
+
+    func updateDots() {
+        dotsStackView.isHidden = isSearching || allPages.count <= 1
+        let totalPages = allPages.count
+        let dotWidth: CGFloat = 8
+        let spacing: CGFloat = 14
+        let totalWidth = CGFloat(totalPages) * dotWidth + CGFloat(totalPages - 1) * spacing
+        dotsStackView.frame.origin.x = ((window?.frame.width ?? 1440) - totalWidth) / 2
+
+        // I pallini si ricreano solo quando cambia il NUMERO di pagine: al
+        // cambio pagina basta aggiornare lo stato (niente churn sul main).
+        if dotsStackView.arrangedSubviews.count != totalPages {
+            dotsStackView.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            for i in 0..<totalPages {
+                let dot = DotView(frame: NSRect(x: 0, y: 0, width: dotWidth, height: dotWidth))
+                dot.onClick = { [weak self] in
+                    guard let self, i != self.currentPage else { return }
+                    self.snapToPage(i, animated: true)
+                }
+                dotsStackView.addArrangedSubview(dot)
+                dot.translatesAutoresizingMaskIntoConstraints = false
+                dot.widthAnchor.constraint(equalToConstant: dotWidth).isActive = true
+                dot.heightAnchor.constraint(equalToConstant: dotWidth).isActive = true
+            }
+        }
+        for (i, view) in dotsStackView.arrangedSubviews.enumerated() {
+            (view as? DotView)?.isCurrent = (i == currentPage)
+        }
+    }
+
+    func updateSectionLabel() {
+        if isSearching {
+            let n = allPages.reduce(0) { $0 + $1.count }
+            sectionLabel.stringValue = n == 0 ? "" : "\(n) risultati"
+            return
+        }
+        if systemStartIndex == 0 {
+            // Nessuna pagina utente: tutte le pagine sono di sistema.
+            sectionLabel.stringValue = systemEntries.isEmpty ? "" : "App di sistema"
+        } else if systemStartIndex < allPages.count {
+            sectionLabel.stringValue = currentPage >= systemStartIndex ? "App di sistema" : "Le tue app"
+        } else {
+            sectionLabel.stringValue = ""
+        }
+        if allPages[currentPage].isEmpty {
+            emptyLabel.stringValue = "Nessuna app in questa pagina"
+        }
+    }
+
+    func focusSearch() {
+        window?.makeFirstResponder(searchField)
+        styleFieldEditor()
+        // Il field editor nasce dopo il primo responder: si riapplica subito dopo.
+        DispatchQueue.main.async { [weak self] in self?.styleFieldEditor() }
+    }
+
+    /// Cursore e selezione bianchi: nessuna barra blu nel campo di ricerca.
+    private func styleFieldEditor() {
+        guard let editor = searchField.currentEditor() as? NSTextView else { return }
+        editor.drawsBackground = false
+        editor.textColor = .white
+        editor.insertionPointColor = .white
+        editor.selectedTextAttributes = [
+            .backgroundColor: NSColor.white.withAlphaComponent(0.3),
+            .foregroundColor: NSColor.white
+        ]
+    }
+
+    func controlTextDidBeginEditing(_ obj: Notification) {
+        styleFieldEditor()
+        // AppKit riconfigura il field editor subito dopo l'inizio della
+        // modifica: si riapplica appena il setup è finito.
+        DispatchQueue.main.async { [weak self] in self?.styleFieldEditor() }
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        let text = searchField.stringValue.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty {
+            isSearching = false
+            allPages = originalPages
+            currentPage = 0
+        } else {
+            isSearching = true
+            // Ranking: prima chi inizia col testo, poi chi lo contiene, poi alfabetico
+            // Risultati piatti: anche le app dentro le cartelle.
+            let flat = originalPages.flatMap { $0 }.flatMap { entry -> [AppItem] in
+                switch entry {
+                case .app(let app): return [app]
+                case .folder(let folder): return folder.apps
+                }
+            }
+            var seen = Set<String>()
+            let matches = flat.filter {
+                if seen.contains($0.path) { return false }
+                seen.insert($0.path)
+                return $0.name.lowercased().contains(text)
+            }.sorted {
+                let a0 = $0.name.lowercased().hasPrefix(text), b0 = $1.name.lowercased().hasPrefix(text)
+                if a0 != b0 { return a0 }
+                return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+            }
+            let pageSize = GridMetrics.pageSize
+            var searchPages: [[LaunchpadEntry]] = stride(from: 0, to: matches.count, by: pageSize).map { i in
+                Array(matches[i..<min(i + pageSize, matches.count)]).map { LaunchpadEntry.app($0) }
+            }
+            if searchPages.isEmpty { searchPages = [[]] }
+            allPages = searchPages
+            currentPage = 0
+            selectedPath = matches.first.map { $0.path }
+            emptyLabel.stringValue = "Nessun risultato per “\(searchField.stringValue)”"
+        }
+        stopKeyRepeat()
+        pageCacheDirty = true
+        reloadCurrentPage()
+        if let p = selectedPath { refreshRing(old: nil, new: p) }
+    }
+
+    // — Jiggle —
+    func setJiggle(_ on: Bool) {
+        guard on != jiggling, !isSearching else { return }
+        jiggling = on
+        refreshBuiltPages()
+    }
+
+    func cellDidRequestDelete(app: AppItem) {
+        let alert = NSAlert()
+        alert.messageText = "Cestinare “\(app.name)”?"
+        alert.informativeText = "L'applicazione verrà spostata nel Cestino."
+        alert.addButton(withTitle: "Sposta nel Cestino")
+        alert.addButton(withTitle: "Annulla")
+        alert.alertStyle = .warning
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            try FileManager.default.trashItem(at: URL(fileURLWithPath: app.path), resultingItemURL: nil)
+        } catch {
+            let err = NSAlert(error: error)
+            err.runModal()
+            return
+        }
+        setJiggle(false)
+        removeAppEverywhere(app.path)
+    }
+
+    func cellDidRequestOpenFolder(folder: FolderItem) {
+        openFolderPanel(folder)
+    }
+
+    private func openFolderPanel(_ folder: FolderItem) {
+        guard folderPanel == nil, backgroundView != nil else { return }
+        stopKeyRepeat()
+        cancelPageAnimation()
+        // Solo l'icona (quadrato arrotondato), non la cella col nome.
+        let hit = folderIconLocation(folder.id)
+        let panel = FolderPanelController(folder: folder, iconSize: 96,
+                                          itemSize: gridItemSize,
+                                          iconRect: hit?.rect ?? .zero)
+        panel.sourceRectProvider = { [weak self] in self?.folderIconLocation(folder.id)?.rect }
+        panel.onRestoreGridIcon = { [weak self] in
+            self?.folderIconLocation(folder.id)?.cell.setIconMorphHidden(false, duration: 0.16)
+        }
+        panel.onClose = { [weak self] in
+            self?.folderPanel = nil
+            self?.window?.makeFirstResponder(self?.searchField)
+        }
+        panel.onOpenApp = { [weak self] app, cell in self?.launch(app: app, fromCell: cell) }
+        panel.onDragOut = { [weak self] app in self?.removeAppFromFolder(folder.id, app: app) }
+        panel.onRename = { [weak self] newName in self?.renameFolder(folder.id, to: newName) }
+        panel.onDragState = { [weak self] dragging in self?.isDragging = dragging }
+        folderPanel = panel
+        panel.present(in: backgroundView)
+        panel.focusContents()
+        // L'icona in griglia sparisce mentre la sua forma diventa il pannello.
+        hit?.cell.setIconMorphHidden(true, duration: 0.22)
+    }
+
+    /// Icona di una cartella nella griglia corrente, in coordinate di
+    /// `backgroundView`, insieme alla cella che la disegna.
+    private func folderIconLocation(_ id: UUID) -> (rect: NSRect, cell: AppCell)? {
+        guard let cv = collectionView, currentPage >= 0, currentPage < allPages.count else { return nil }
+        let key = "folder:" + id.uuidString
+        guard let idx = allPages[currentPage].firstIndex(where: { entryKey($0) == key }),
+              let cell = cv.item(at: IndexPath(item: idx, section: 0)) as? AppCell,
+              cell.iconRectInCell.width > 1 else { return nil }
+        return (backgroundView.convert(cell.iconRectInCell, from: cell.view), cell)
+    }
+
+    private func refreshFolderPanel() {
+        guard let panel = folderPanel else { return }
+        guard let folder = folder(withID: panel.folderID) else {
+            folderPanel = nil
+            panel.close()
+            return
+        }
+        panel.update(folder: folder)
+    }
+
+    func cellDidRequestFolderMenu(folder: FolderItem, event: NSEvent) {
+        let menu = NSMenu()
+        let rename = NSMenuItem(title: "Rinomina", action: #selector(renameFolderFromMenu(_:)), keyEquivalent: "")
+        rename.target = self
+        rename.representedObject = folder.id.uuidString
+        menu.addItem(rename)
+        let dissolve = NSMenuItem(title: "Sciogli cartella", action: #selector(dissolveFolderFromMenu(_:)), keyEquivalent: "")
+        dissolve.target = self
+        dissolve.representedObject = folder.id.uuidString
+        menu.addItem(dissolve)
+        let point = backgroundView.convert(event.locationInWindow, from: nil)
+        menu.popUp(positioning: nil, at: point, in: backgroundView)
+    }
+
+    @objc private func renameFolderFromMenu(_ sender: NSMenuItem) {
+        guard let id = UUID(uuidString: sender.representedObject as? String ?? ""),
+              let folder = folder(withID: id) else { return }
+        if folderPanel == nil { openFolderPanel(folder) }
+        DispatchQueue.main.async { self.folderPanel?.beginRename() }
+    }
+
+    @objc private func dissolveFolderFromMenu(_ sender: NSMenuItem) {
+        guard let id = UUID(uuidString: sender.representedObject as? String ?? "") else { return }
+        dissolveFolder(id)
+    }
+
+    // — Lancio app con animazione —
+    func launch(app: AppItem, fromCell cell: AppCell?) {
+        // Un click confermato (mouseUp entro 4 pt, senza drag): l'app parte e
+        // il launchpad si chiude subito, senza aspettare che l'app finisca di
+        // avviarsi. Premere e tenere premuto per spostare un'icona non arriva
+        // qui (isDragging o distanza > 4 pt bloccano il click), quindi la
+        // griglia resta aperta durante il trascinamento.
+        let url = URL(fileURLWithPath: app.path).resolvingSymlinksInPath()
+        NSWorkspace.shared.openApplication(at: url,
+                                           configuration: NSWorkspace.OpenConfiguration(),
+                                           completionHandler: nil)
+        cell?.playLaunchAnimation(completion: {})
+        closeLaunchpad()
+    }
+
+    // — Menu contestuale (click destro sullo sfondo) —
+    @objc func showMenu(_ note: Notification) {
+        guard let event = note.object as? NSEvent else { return }
+        let menu = NSMenu()
+        let edit = NSMenuItem(title: jiggling ? "Fine modifica layout" : "Modifica layout",
+                              action: #selector(toggleJiggle), keyEquivalent: "")
+        edit.target = self
+        menu.addItem(edit)
+        let rescan = NSMenuItem(title: "Riscansiona applicazioni", action: #selector(rescan), keyEquivalent: "")
+        rescan.target = self
+        menu.addItem(rescan)
+        let reset = NSMenuItem(title: "Ripristina layout originale", action: #selector(resetLayout), keyEquivalent: "")
+        reset.target = self
+        menu.addItem(reset)
+        menu.addItem(.separator())
+        let quit = NSMenuItem(title: "Esci da MioLaunchpad", action: #selector(closeLaunchpad), keyEquivalent: "")
+        quit.target = self
+        menu.addItem(quit)
+        let point = backgroundView.convert(event.locationInWindow, from: nil)
+        menu.popUp(positioning: nil, at: point, in: backgroundView)
+    }
+
+    @objc private func toggleJiggle() { setJiggle(!jiggling) }
+    @objc private func rescan() {
+        rebuildModel()
+        reloadCurrentPage()
+    }
+    @objc private func resetLayout() {
+        LaunchpadStore.shared.reset()
+        rebuildModel()
+        reloadCurrentPage()
+    }
+
+    @objc func closeLaunchpad() {
+        stopKeyRepeat()
+        // Chiusura: stessa regola dell'apertura, si anima solo la griglia.
+        if let layer = pageContainerView.layer, layer.animation(forKey: "launchpadClose") == nil {
+            let scale = CABasicAnimation(keyPath: "transform.scale")
+            scale.fromValue = 1.0
+            scale.toValue = 1.02
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 1
+            fade.toValue = 0
+            let group = CAAnimationGroup()
+            group.animations = [scale, fade]
+            group.duration = 0.22
+            group.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            layer.add(group, forKey: "launchpadClose")
+            layer.transform = CATransform3DMakeScale(1.02, 1.02, 1)
+            layer.opacity = 0
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { NSApp.terminate(nil) }
+    }
+
+    // — DataSource / Delegate (ogni pagina ha la sua collection view) —
+    private func pageIndex(of cv: NSCollectionView) -> Int {
+        (cv as? PageCollectionView)?.pageIndex ?? currentPage
+    }
+
+    /// Collection view di pagina sotto il punto (in coordinate finestra).
+    private func pageCollectionView(at windowPoint: NSPoint) -> PageCollectionView? {
+        guard let root = window?.contentView else { return nil }
+        var view: NSView? = root.hitTest(windowPoint)
+        while let current = view {
+            if let cv = current as? PageCollectionView { return cv }
+            view = current.superview
+        }
+        return nil
+    }
+
+    /// Apre l'app o la cartella dopo un click confermato al mouseUp.
+    private func activate(_ entry: LaunchpadEntry, cell: AppCell?) {
+        switch entry {
+        case .app(let app):
+            if jiggling { setJiggle(false); return }
+            select(app.path)
+            launch(app: app, fromCell: cell)
+        case .folder(let folder):
+            if jiggling { setJiggle(false); return }
+            select(entryKey(.folder(folder)))
+            openFolderPanel(folder)
+        }
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
+        let p = pageIndex(of: collectionView)
+        guard p >= 0, p < allPages.count else { return 0 }
+        return allPages[p].count
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
+        let item = collectionView.makeItem(withIdentifier: NSUserInterfaceItemIdentifier("AppCell"), for: indexPath)
+        let p = pageIndex(of: collectionView)
+        if let cell = item as? AppCell, p >= 0, p < allPages.count, indexPath.item < allPages[p].count {
+            let model = allPages[p][indexPath.item]
+            cell.configure(with: model, delegate: self,
+                           selected: p == currentPage && pathOf(model) == selectedPath)
+        }
+        return item
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
+        // La selezione scatta al mouseDown: qui non si lancia niente, altrimenti
+        // ogni trascinamento aprirebbe l'app prima ancora di iniziare il drag.
+        // Il click viene confermato al mouseUp (soglia 4 pt, nessun drag).
+    }
+
+    /// Indicatore di inserimento fra le celle: view trasparente al posto
+    /// della linea verticale blu predefinita di NSCollectionView.
+    func collectionView(_ collectionView: NSCollectionView,
+                        viewForSupplementaryElementOfKind kind: NSCollectionView.SupplementaryElementKind,
+                        at indexPath: IndexPath) -> NSView {
+        if kind == NSCollectionView.elementKindInterItemGapIndicator {
+            return collectionView.makeSupplementaryView(ofKind: kind,
+                                                       withIdentifier: InvisibleGapView.identifier,
+                                                       for: indexPath)
+        }
+        return NSView(frame: .zero)
+    }
+
+        // — Drag & drop: cartelle, aggiunte e riordino libero —
+    func collectionView(_ collectionView: NSCollectionView,
+                        pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
+        let p = pageIndex(of: collectionView)
+        guard !isSearching, folderPanel == nil, p >= 0, p < allPages.count,
+              indexPath.item < allPages[p].count else { return nil }
+        let pb = NSPasteboardItem()
+        pb.setString(entryKey(allPages[p][indexPath.item]), forType: .string)
+        return pb
+    }
+
+    private func draggedKey(_ info: NSDraggingInfo) -> String? {
+        (info.draggingPasteboard.readObjects(forClasses: [NSPasteboardItem.self], options: nil)
+            as? [NSPasteboardItem])?.first?.string(forType: .string)
+    }
+
+    /// Solo un'app può essere messa SOPRA qualcosa (crea/aggiunge a cartella).
+    private func canDrop(_ key: String, on target: LaunchpadEntry) -> Bool {
+        guard !key.hasPrefix("folder:"), itemByPath[key] != nil else { return false }
+        switch target {
+        case .app(let app): return app.path != key
+        case .folder: return true
+        }
+    }
+
+    private func setDropTarget(_ key: String?) {
+        guard key != dropTargetKey else { return }
+        dropTargetKey = key
+        for (page, host) in pagesByIndex {
+            guard page >= 0, page < allPages.count else { continue }
+            for ip in host.collectionView.indexPathsForVisibleItems() where ip.item < allPages[page].count {
+                let cellKey = entryKey(allPages[page][ip.item])
+                (host.collectionView.item(at: ip) as? AppCell)?.setDropTarget(cellKey == key)
+            }
+        }
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, validateDrop draggingInfo: NSDraggingInfo,
+                        proposedIndexPath: AutoreleasingUnsafeMutablePointer<NSIndexPath>,
+                        dropOperation proposedDropOperation: UnsafeMutablePointer<NSCollectionView.DropOperation>) -> NSDragOperation {
+        let p = pageIndex(of: collectionView)
+        guard !isSearching, folderPanel == nil, p >= 0, p < allPages.count,
+              let key = draggedKey(draggingInfo), !key.isEmpty else { return [] }
+
+        // Sopra un'app o una cartella = .on (crea/aggiunge); altrimenti .before.
+        if proposedDropOperation.pointee == .on,
+           let ip = proposedIndexPath.pointee as IndexPath?,
+           ip.item < allPages[p].count,
+           canDrop(key, on: allPages[p][ip.item]) {
+            setDropTarget(entryKey(allPages[p][ip.item]))
+            return .move
+        }
+        proposedDropOperation.pointee = .before
+        setDropTarget(nil)
+        return .move
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, acceptDrop draggingInfo: NSDraggingInfo,
+                        indexPath: IndexPath, dropOperation: NSCollectionView.DropOperation) -> Bool {
+        defer { setDropTarget(nil) }
+        let p = pageIndex(of: collectionView)
+        guard !isSearching, folderPanel == nil, p >= 0, p < allPages.count,
+              let key = draggedKey(draggingInfo) else { return false }
+        return performDrop(key: key, page: p, item: indexPath.item, operation: dropOperation)
+    }
+
+    /// Cuore di acceptDrop, identico per le pagine utente e di sistema.
+    @discardableResult
+    private func performDrop(key: String, page: Int, item: Int,
+                             operation: NSCollectionView.DropOperation) -> Bool {
+        guard let target = absoluteIndex(page: page, item: item) else { return false }
+        if operation == .on, item < allPages[page].count {
+            switch allPages[page][item] {
+            case .folder(let folder):
+                guard let app = itemByPath[key],
+                      folder.apps.allSatisfy({ $0.path != key }) else { return false }
+                addToFolder(folder.id, app: app)
+                return true
+            case .app(let targetApp):
+                guard let app = itemByPath[key], targetApp.path != key else { return false }
+                createFolder(target: targetApp, dragged: app)
+                return true
+            }
+        }
+        // .before: sposta l'entry (app o cartella) prima del bersaglio.
+        return moveEntry(key: key, to: target)
+    }
+
+    /// Sposta un'app o una cartella (per chiave) all'indice assoluto indicato,
+    /// anche cambiando gruppo se il bersaglio è nell'altro.
+    @discardableResult
+    private func moveEntry(key: String, to target: (group: EntryGroup, index: Int)) -> Bool {
+        guard let from = locationOfEntry(key: key) else { return false }
+        var source = entries(in: from.group)
+        let entry = source.remove(at: from.index)
+        setEntries(source, in: from.group)
+        var destination = entries(in: target.group)
+        var at = target.index
+        if from.group == target.group && from.index < at { at -= 1 }
+        destination.insert(entry, at: min(max(at, 0), destination.count))
+        setEntries(destination, in: target.group)
+        commitModel()
+        return true
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
+                        willBeginAt screenPoint: NSPoint, forItemsAt indexPaths: Set<IndexPath>) {
+        isDragging = true
+        if let cv = self.collectionView {
+            for ip in cv.indexPathsForVisibleItems() {
+                (cv.item(at: ip) as? AppCell)?.setPressed(false)
+            }
+        }
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
+                        endedAt screenPoint: NSPoint, dragOperation operation: NSDragOperation) {
+        setDropTarget(nil)
+        // Il mouseUp del drag non deve mai diventare un click che lancia l'app.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            self?.isDragging = false
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  AppDelegate + main
+// ─────────────────────────────────────────────────────────────
