@@ -178,8 +178,9 @@ protocol AppCellDelegate: AnyObject {
 // ─────────────────────────────────────────────────────────────
 
 final class AppCell: NSCollectionViewItem {
-    /// Larghezza del titolo più lungo della griglia: la usa il riquadro hover.
-    static var hoverTitleWidth: CGFloat = 0
+    /// Larghezza del titolo più lungo della griglia a cui appartiene la cella:
+    /// la usa il riquadro hover. La imposta chi crea la cella.
+    var hoverTitleWidth: CGFloat = 0
     weak var delegate: AppCellDelegate?
     private let iconView = NSImageView()
     private let folderView = FolderIconView()
@@ -266,6 +267,7 @@ final class AppCell: NSCollectionViewItem {
         dropBackdrop.alphaValue = 1
         hoverBackdrop.isHidden = true
         hoverBackdrop.alphaValue = 1
+        hoverTitleWidth = 0
         view.layer?.borderWidth = 0
         view.layer?.backgroundColor = nil
         (view as? CellContainerView)?.onRightClick = nil
@@ -291,7 +293,7 @@ final class AppCell: NSCollectionViewItem {
         dropBackdrop.frame = dropBackdropFrame
         dropBackdrop.layer?.cornerRadius = dropBackdropFrame.width * 0.22
         nameLabel.font = NSFont.systemFont(ofSize: 13, weight: .regular)
-        let labelWidth = max(width - 8, AppCell.hoverTitleWidth + 6)
+        let labelWidth = max(width - 8, hoverTitleWidth + 6)
         nameLabel.frame = NSRect(x: (width - labelWidth) / 2, y: labelY,
                                  width: labelWidth, height: labelHeight)
         // Il riquadro del hover comprende icona e nome.
@@ -409,7 +411,7 @@ final class AppCell: NSCollectionViewItem {
     /// titolo più lungo della griglia, così nessun nome va a capo.
     private var hoverBackdropFrame: NSRect {
         let cellWidth = view.bounds.width
-        let textWidth = max(nameLabel.intrinsicContentSize.width, AppCell.hoverTitleWidth) + 14
+        let textWidth = max(nameLabel.intrinsicContentSize.width, hoverTitleWidth) + 14
         let width = max(baseIconFrame.width + 8, textWidth)
         let bottom: CGFloat = 2
         let top = baseIconFrame.maxY + 6

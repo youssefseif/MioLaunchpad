@@ -117,6 +117,8 @@ final class FolderPanelController: NSObject, NSCollectionViewDataSource, NSColle
     private var page = 0
     private var pageApps: [AppItem] = []
     private var pageCount = 1
+    /// Larghezza del titolo più lungo della cartella (riquadro hover).
+    private var hoverTitleWidth: CGFloat = 0
 
     var onClose: (() -> Void)?
     var onOpenApp: ((AppItem, AppCell?) -> Void)?
@@ -248,7 +250,20 @@ final class FolderPanelController: NSObject, NSCollectionViewDataSource, NSColle
         reloadPage()
     }
 
+    /// Il pannello misura i suoi nomi: la larghezza della griglia principale
+    /// non vale qui.
+    private func updateHoverTitleWidth() {
+        let font = NSFont.systemFont(ofSize: 13, weight: .regular)
+        let attrs: [NSAttributedString.Key: Any] = [.font: font]
+        var widest: CGFloat = 0
+        for app in apps {
+            widest = max(widest, (app.name as NSString).size(withAttributes: attrs).width)
+        }
+        hoverTitleWidth = ceil(widest)
+    }
+
     private func reloadPage() {
+        updateHoverTitleWidth()
         pageCount = max(1, Int(ceil(Double(apps.count) / Double(perPage))))
         page = min(max(page, 0), pageCount - 1)
         let start = page * perPage
@@ -678,6 +693,7 @@ final class FolderPanelController: NSObject, NSCollectionViewDataSource, NSColle
         let item = cv.makeItem(withIdentifier: NSUserInterfaceItemIdentifier("AppCell"), for: indexPath)
         if let cell = item as? AppCell, indexPath.item < pageApps.count {
             cell.iconSizeOverride = iconSize
+            cell.hoverTitleWidth = hoverTitleWidth
             cell.configure(with: .app(pageApps[indexPath.item]), delegate: self, selected: false)
         }
         return item

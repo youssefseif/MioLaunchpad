@@ -35,6 +35,8 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
     var isJiggling: Bool { jiggling }
     private var selectedPath: String?
     private var itemByPath: [String: AppItem] = [:]
+    /// Larghezza del titolo più lungo fra le voci visibili (riquadro hover).
+    private var hoverTitleWidth: CGFloat = 0
     private var userEntries: [LaunchpadEntry] = []
     private var systemEntries: [LaunchpadEntry] = []
     private var folderPanel: FolderPanelController?
@@ -292,7 +294,7 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
                 widest = max(widest, (name as NSString).size(withAttributes: attrs).width)
             }
         }
-        AppCell.hoverTitleWidth = ceil(widest)
+        hoverTitleWidth = ceil(widest)
     }
 
     /// Salva e ridisegna dopo una modifica a ordine/cartelle.
@@ -1259,6 +1261,7 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
         if text.isEmpty {
             isSearching = false
             allPages = originalPages
+            updateHoverTitleWidth()
             currentPage = 0
         } else {
             isSearching = true
@@ -1512,6 +1515,7 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
         let p = pageIndex(of: collectionView)
         if let cell = item as? AppCell, p >= 0, p < allPages.count, indexPath.item < allPages[p].count {
             let model = allPages[p][indexPath.item]
+            cell.hoverTitleWidth = hoverTitleWidth
             cell.configure(with: model, delegate: self,
                            selected: p == currentPage && pathOf(model) == selectedPath)
         }
