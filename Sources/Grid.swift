@@ -43,7 +43,6 @@ final class InvisibleGapView: NSView, NSCollectionViewElement {
     required init?(coder: NSCoder) { fatalError("init(coder:) non usato") }
 
     override var isOpaque: Bool { false }
-    override func draw(_ dirtyRect: NSRect) {}
 }
 
 // Una pagina = una collection view già pronta. Viene costruita una volta e
@@ -176,7 +175,6 @@ final class CellContainerView: NSView {
 
 protocol AppCellDelegate: AnyObject {
     func cellDidRequestDelete(app: AppItem)
-    func cellDidRequestOpenFolder(folder: FolderItem)
     func cellDidRequestFolderMenu(folder: FolderItem, event: NSEvent)
     var isJiggling: Bool { get }
 }
@@ -456,6 +454,7 @@ final class AppCell: NSCollectionViewItem {
     }
 
     /// Nessun bordo bianco di selezione: il Launchpad originale non lo mostra.
+    /// Resetta anche bordo e sfondo che la collection view potrebbe mettere.
     func setSelectedRing() {
         guard let layer = view.layer else { return }
         layer.cornerRadius = 0
@@ -463,15 +462,8 @@ final class AppCell: NSCollectionViewItem {
         layer.backgroundColor = nil
     }
 
-    /// La collection view non deve mai tingere la cella (blu di sistema).
-    private func clearSystemHighlight() {
-        guard let layer = view.layer else { return }
-        layer.borderWidth = 0
-        layer.backgroundColor = nil
-    }
-
     override var isSelected: Bool {
-        didSet { clearSystemHighlight() }
+        didSet { setSelectedRing() }
     }
 
     /// Il drop "sopra" è gestito da setDropTarget; gli stati di sistema
@@ -484,7 +476,7 @@ final class AppCell: NSCollectionViewItem {
             } else if oldValue == .asDropTarget {
                 setDropTarget(false)
             }
-            clearSystemHighlight()
+            setSelectedRing()
         }
     }
 

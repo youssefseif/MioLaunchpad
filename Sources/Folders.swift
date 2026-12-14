@@ -699,10 +699,6 @@ final class FolderPanelController: NSObject, NSCollectionViewDataSource, NSColle
         return item
     }
 
-    func collectionView(_ cv: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
-        // Il click viene confermato al mouseUp dal controller.
-    }
-
     func collectionView(_ cv: NSCollectionView,
                         pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
         guard indexPath.item < pageApps.count else { return nil }
@@ -738,7 +734,6 @@ final class FolderPanelController: NSObject, NSCollectionViewDataSource, NSColle
 
     // — AppCellDelegate (la cartella non ha jiggle né sottocartelle) —
     func cellDidRequestDelete(app: AppItem) {}
-    func cellDidRequestOpenFolder(folder: FolderItem) {}
     func cellDidRequestFolderMenu(folder: FolderItem, event: NSEvent) {}
     var isJiggling: Bool { false }
 }

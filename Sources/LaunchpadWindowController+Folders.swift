@@ -23,10 +23,6 @@ extension LaunchpadWindowController {
         removeAppEverywhere(app.path)
     }
 
-    func cellDidRequestOpenFolder(folder: FolderItem) {
-        openFolderPanel(folder)
-    }
-
     func openFolderPanel(_ folder: FolderItem) {
         guard folderPanel == nil, backgroundView != nil else { return }
         stopKeyRepeat()

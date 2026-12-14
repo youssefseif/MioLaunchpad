@@ -211,7 +211,7 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
             glass.blendingMode = .behindWindow
             glass.state = .active
             // Velo scuro separato: nel glass resta un layer a parte.
-            let dim = DimOverlayView(frame: glass.bounds)
+            let dim = StaticBackdropView(frame: glass.bounds)
             dim.autoresizingMask = [.width, .height]
             dim.wantsLayer = true
             dim.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.18).cgColor

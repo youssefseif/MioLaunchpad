@@ -52,12 +52,6 @@ extension LaunchpadWindowController {
         return item
     }
 
-    func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
-        // La selezione scatta al mouseDown: qui non si lancia niente, altrimenti
-        // ogni trascinamento aprirebbe l'app prima ancora di iniziare il drag.
-        // Il click viene confermato al mouseUp (soglia 4 pt, nessun drag).
-    }
-
     /// Indicatore di inserimento fra le celle: view trasparente al posto
     /// della linea verticale blu predefinita di NSCollectionView.
     func collectionView(_ collectionView: NSCollectionView,

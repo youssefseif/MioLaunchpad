@@ -14,23 +14,9 @@ import QuartzCore
 //  poi il default utente `backgroundMode`.
 // ─────────────────────────────────────────────────────────────
 
-final class LaunchpadBackgroundView: NSVisualEffectView {
-    override func mouseDown(with event: NSEvent) {
-        NotificationCenter.default.post(name: .closeLaunchpad, object: nil)
-    }
-    override func rightMouseDown(with event: NSEvent) {
-        NotificationCenter.default.post(name: .showContextMenu, object: event)
-    }
-}
-
-final class DimOverlayView: NSView {
-    override func mouseDown(with event: NSEvent) {
-        NotificationCenter.default.post(name: .closeLaunchpad, object: nil)
-    }
-    override func rightMouseDown(with event: NSEvent) {
-        NotificationCenter.default.post(name: .showContextMenu, object: event)
-    }
-}
+/// Materiale storico della modalità "glass": i click li prende il velo scuro
+/// sopra (StaticBackdropView), che copre tutta la finestra.
+final class LaunchpadBackgroundView: NSVisualEffectView {}
 
 enum LaunchpadBackgroundMode: String {
     case wallpaper
