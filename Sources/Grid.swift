@@ -501,7 +501,8 @@ final class AppCell: NSCollectionViewItem {
         }
     }
     override func mouseExited(with event: NSEvent) {
-        guard !dropActive else { return }
+        // Anche durante un drop: se il mouse esce e il drag finisce altrove,
+        // nessun altro evento nasconderebbe il riquadro.
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.12
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
