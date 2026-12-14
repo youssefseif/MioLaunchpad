@@ -401,12 +401,15 @@ final class AppCell: NSCollectionViewItem {
         return scaledIconFrame.insetBy(dx: -pad, dy: -pad)
     }
 
-    /// Riquadro del hover: un quadrato centrato sull'icona.
+    /// Riquadro del hover: contiene icona e nome, largo quanto serve al testo.
     private var hoverBackdropFrame: NSRect {
-        let side = baseIconFrame.width + 8
-        return NSRect(x: baseIconFrame.midX - side / 2,
-                      y: baseIconFrame.midY - side / 2,
-                      width: side, height: side)
+        let cellWidth = view.bounds.width
+        let textWidth = nameLabel.intrinsicContentSize.width + 14
+        let width = min(max(baseIconFrame.width + 8, textWidth), cellWidth - 8)
+        let bottom: CGFloat = 2
+        let top = baseIconFrame.maxY + 6
+        return NSRect(x: (cellWidth - width) / 2, y: bottom,
+                      width: width, height: top - bottom)
     }
 
     /// Bersaglio del drag: sfondo bianco discreto e icona a 1.08, senza blu.
