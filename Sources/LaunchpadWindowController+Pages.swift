@@ -236,7 +236,7 @@ extension LaunchpadWindowController {
 
     /// Scatta alla pagina `index`: il nastro è già disegnato, si muove solo
     /// la sua posizione. Un nuovo turno interrompe il precedente senza salti.
-    func snapToPage(_ index: Int, animated: Bool, duration: CFTimeInterval = 0.8) {
+    func snapToPage(_ index: Int, animated: Bool, duration: CFTimeInterval = 0.4) {
         let oldPage = currentPage
         let target = min(max(index, 0), max(0, allPages.count - 1))
         gestureActive = false
@@ -269,6 +269,11 @@ extension LaunchpadWindowController {
     /// volo si riparte dalla posizione visibile, con durata più corta.
     func turnPage(direction: Int) {
         guard allPages.count > 1, folderPanel == nil else { return }
-        snapToPage(currentPage + direction, animated: true, duration: 0.8)
+        // 80% della velocità di prima: durata divisa per 0,8.
+        let now = ProcessInfo.processInfo.systemUptime
+        let rapid = isAnimatingPage || now - lastPageNavTime < 0.4
+        lastPageNavTime = now
+        snapToPage(currentPage + direction, animated: true,
+                   duration: rapid ? 0.225 : 0.35)
     }
 }
