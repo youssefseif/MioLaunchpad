@@ -185,6 +185,8 @@ final class AppCell: NSCollectionViewItem {
     private let badge = DeleteBadgeView()
     /// Sfondo discreto mostrato quando la cella è bersaglio di un drop "sopra".
     private let dropBackdrop = NSView()
+    /// Riquadro scuro leggero che compare al passaggio del mouse.
+    private let hoverBackdrop = NSView()
     private var dropActive = false
     private var baseIconFrame = NSRect.zero
     private var model: LaunchpadEntry?
@@ -213,6 +215,13 @@ final class AppCell: NSCollectionViewItem {
         dropBackdrop.layer?.cornerCurve = .continuous
         dropBackdrop.isHidden = true
         view.addSubview(dropBackdrop, positioned: .below, relativeTo: iconView)
+
+        // Hover: solo un riquadro scuro leggero dietro l'icona, nessuno zoom.
+        hoverBackdrop.wantsLayer = true
+        hoverBackdrop.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.20).cgColor
+        hoverBackdrop.layer?.cornerCurve = .continuous
+        hoverBackdrop.isHidden = true
+        view.addSubview(hoverBackdrop, positioned: .below, relativeTo: dropBackdrop)
 
         iconView.imageScaling = .scaleProportionallyUpOrDown
         iconView.wantsLayer = true
@@ -253,6 +262,8 @@ final class AppCell: NSCollectionViewItem {
         dropActive = false
         dropBackdrop.isHidden = true
         dropBackdrop.alphaValue = 1
+        hoverBackdrop.isHidden = true
+        hoverBackdrop.alphaValue = 1
         view.layer?.borderWidth = 0
         view.layer?.backgroundColor = nil
         (view as? CellContainerView)?.onRightClick = nil
@@ -277,6 +288,8 @@ final class AppCell: NSCollectionViewItem {
         folderView.frame = baseIconFrame
         dropBackdrop.frame = dropBackdropFrame
         dropBackdrop.layer?.cornerRadius = dropBackdropFrame.width * 0.22
+        hoverBackdrop.frame = hoverBackdropFrame
+        hoverBackdrop.layer?.cornerRadius = hoverBackdropFrame.width * 0.24
         nameLabel.font = NSFont.systemFont(ofSize: 13, weight: .regular)
         nameLabel.frame = NSRect(x: 4, y: labelY, width: width - 8, height: labelHeight)
         badge.frame = NSRect(x: baseIconFrame.minX - 4, y: baseIconFrame.maxY - 20, width: 20, height: 20)
@@ -387,6 +400,12 @@ final class AppCell: NSCollectionViewItem {
         return scaledIconFrame.insetBy(dx: -pad, dy: -pad)
     }
 
+    /// Riquadro del hover: un po' più grande dell'icona, angoli arrotondati.
+    private var hoverBackdropFrame: NSRect {
+        baseIconFrame.insetBy(dx: -baseIconFrame.width * 0.10,
+                              dy: -baseIconFrame.height * 0.10)
+    }
+
     /// Bersaglio del drag: sfondo bianco discreto e icona a 1.08, senza blu.
     func setDropTarget(_ on: Bool) {
         guard baseIconFrame != .zero, on != dropActive else { return }
@@ -446,28 +465,30 @@ final class AppCell: NSCollectionViewItem {
         }
     }
 
-    // — Hover con zoom leggero —
+    // — Hover: nessuno zoom, compare un riquadro scuro leggero dietro l'icona —
     override func mouseEntered(with event: NSEvent) {
-        guard let d = delegate, !d.isJiggling, !dropActive else { return }
+        guard let d = delegate, !d.isJiggling, !dropActive, baseIconFrame != .zero else { return }
         hovering = true
         updateRasterization()
+        hoverBackdrop.isHidden = false
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.12
-            var f = baseIconFrame.insetBy(dx: -5, dy: -5)
-            f.origin.x -= 0; f.origin.y -= 5
-            iconView.animator().frame = f
-            folderView.animator().frame = f
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            hoverBackdrop.animator().alphaValue = 1
         }
     }
     override func mouseExited(with event: NSEvent) {
         guard !dropActive else { return }
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.12
-            iconView.animator().frame = baseIconFrame
-            folderView.animator().frame = baseIconFrame
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            hoverBackdrop.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
             guard let self else { return }
+            // Se il mouse è già rientrato, la dissolvenza è stata annullata.
+            guard self.hoverBackdrop.alphaValue < 0.01 else { return }
             self.hovering = false
+            self.hoverBackdrop.isHidden = true
             self.updateRasterization()
         })
     }

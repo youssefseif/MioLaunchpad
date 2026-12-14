@@ -104,7 +104,8 @@ cambiarlo significa perdere le impostazioni già salvate.
   cartella che lo contiene serve una volta sola. Il numero della versione sta
   nel nome del file: all'avvio i file delle versioni precedenti si cancellano.
 - **Celle**: rasterizzate (`shouldRasterize` alla scala del display) quando sono
-  ferme, spente durante hover, jiggle, drop e morph. Il pannello delle cartelle
+  ferme, spente durante hover, jiggle, drop e morph. Al passaggio del mouse
+  l'icona non si ingrandisce: compare un riquadro scuro leggero dietro di lei. Il pannello delle cartelle
   ha `shadowPath` esplicito per non far dedurre la forma dall'ombra.
 - **Animazione di apertura**: si anima solo `pageContainerView` (fade 0→1 e
   scala 1,04→1 in 0,25 s). Lo sfondo non cambia dimensione, quindi non
