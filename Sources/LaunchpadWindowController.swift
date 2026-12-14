@@ -68,7 +68,6 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
     var pageOffset: CGFloat = 0
     var isAnimatingPage = false
     var pageAnimationToken = 0
-    var lastPageNavTime: TimeInterval = 0
     var gestureActive = false
     var gestureStartOffset: CGFloat = 0
     var gestureDx: CGFloat = 0
