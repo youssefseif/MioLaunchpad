@@ -32,8 +32,8 @@ final class LaunchpadStore {
     }
 
     private let fileURL = URL(fileURLWithPath: NSHomeDirectory() + "/.classic_launchpad_state.json")
-    private let legacyURL = FileManager.default.urls(for: .applicationSupportDirectory,
-                                                     in: .userDomainMask).first!
+    private let legacyURL: URL? = FileManager.default.urls(for: .applicationSupportDirectory,
+                                                           in: .userDomainMask).first?
         .appendingPathComponent("MioLaunchpad/state.json")
 
     private(set) var state: SavedState?
@@ -98,7 +98,8 @@ final class LaunchpadStore {
             var order: [String] = []
             var folders: [LegacyFolder] = []
         }
-        guard let data = try? Data(contentsOf: legacyURL),
+        guard let legacyURL,
+              let data = try? Data(contentsOf: legacyURL),
               let old = try? JSONDecoder().decode(LegacyState.self, from: data) else { return nil }
         let foldered = Set(old.folders.flatMap { $0.members })
         var entries: [SavedEntry] = old.order

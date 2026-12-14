@@ -781,7 +781,7 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
         for k in [old, new].compactMap({ $0 }) {
             if let ip = indexPath(forCellPath: k, in: cv),
                let cell = cv.item(at: ip) as? AppCell {
-                cell.setSelectedRing(k == selectedPath)
+                cell.setSelectedRing()
             }
         }
     }
@@ -1217,6 +1217,7 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
     }
 
     func updateSectionLabel() {
+        guard currentPage >= 0, currentPage < allPages.count else { return }
         if isSearching {
             let n = allPages.reduce(0) { $0 + $1.count }
             sectionLabel.stringValue = n == 0 ? "" : "\(n) risultati"

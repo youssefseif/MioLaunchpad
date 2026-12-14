@@ -258,9 +258,11 @@ final class AppCell: NSCollectionViewItem {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tracking = NSTrackingArea(rect: view.bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+        let area = NSTrackingArea(rect: view.bounds,
+                                  options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
                                   owner: self, userInfo: nil)
-        view.addTrackingArea(tracking!)
+        tracking = area
+        view.addTrackingArea(area)
     }
 
     override func prepareForReuse() {
@@ -351,7 +353,7 @@ final class AppCell: NSCollectionViewItem {
         }
 
         if jiggling { startJiggle() } else { stopJiggle() }
-        setSelectedRing(selected)
+        setSelectedRing()
         setPressed(false)
         updateRasterization()
     }
@@ -454,7 +456,7 @@ final class AppCell: NSCollectionViewItem {
     }
 
     /// Nessun bordo bianco di selezione: il Launchpad originale non lo mostra.
-    func setSelectedRing(_ selected: Bool) {
+    func setSelectedRing() {
         guard let layer = view.layer else { return }
         layer.cornerRadius = 0
         layer.borderWidth = 0
