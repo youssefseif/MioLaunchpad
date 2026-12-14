@@ -47,6 +47,12 @@ enum WallpaperBackground {
 
     private static var cache: [CGDirectDisplayID: Cached] = [:]
 
+    /// Versione del formato del file su disco. Sta nel nome del file: se il
+    /// formato cambia, i file vecchi non vengono letti e si cancellano al
+    /// primo avvio. Raggio di sfocatura, velo e tinta sono nella chiave,
+    /// quindi ritoccarli basta a rifare l'immagine.
+    private static let diskFormat = 2
+
     /// Cache su disco: la copia sfocata sta in ~/Library/Caches, che non è una
     /// cartella protetta. Il file del wallpaper si rilegge solo quando la
     /// chiave cambia, quindi il permesso su Downloads serve una volta sola.
@@ -61,11 +67,28 @@ enum WallpaperBackground {
     }
 
     private static func diskKeyURL(_ displayID: CGDirectDisplayID) -> URL? {
-        diskDirectory?.appendingPathComponent("wallpaper-\(displayID).key")
+        diskDirectory?.appendingPathComponent("wallpaper-v\(diskFormat)-\(displayID).key")
     }
 
     private static func diskImageURL(_ displayID: CGDirectDisplayID) -> URL? {
-        diskDirectory?.appendingPathComponent("wallpaper-\(displayID).png")
+        diskDirectory?.appendingPathComponent("wallpaper-v\(diskFormat)-\(displayID).png")
+    }
+
+    private static var prunedOldFiles = false
+
+    /// Toglie dalla cache i file che non sono la coppia attuale di questa
+    /// versione: nomi di versioni precedenti e formati vecchi. Una volta sola
+    /// per avvio.
+    private static func pruneOldFiles(keep displayID: CGDirectDisplayID) {
+        guard !prunedOldFiles, let dir = diskDirectory,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path)
+        else { return }
+        prunedOldFiles = true
+        for name in names where name.hasPrefix("wallpaper-") {
+            // Le altre versioni di questa versione restano: sono di altri display.
+            if name.hasPrefix("wallpaper-v\(diskFormat)-") { continue }
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
+        }
     }
 
     /// Immagine salvata da un avvio precedente, se la chiave coincide.
@@ -103,6 +126,7 @@ enum WallpaperBackground {
 
     static func image(for screen: NSScreen) -> CGImage? {
         let displayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+        pruneOldFiles(keep: displayID)
         let scale = screen.backingScaleFactor
         let pixelSize = CGSize(width: (screen.frame.width * scale).rounded(),
                                height: (screen.frame.height * scale).rounded())
@@ -116,7 +140,8 @@ enum WallpaperBackground {
         let scaling = (options[.imageScaling] as? NSNumber)?.intValue ?? 3
         let clipping = (options[.allowClipping] as? NSNumber)?.boolValue ?? false
         let fillColor = (options[.fillColor] as? NSColor) ?? .black
-        let key = "\(url?.path ?? "-")|\(modified)|\(Int(pixelSize.width))x\(Int(pixelSize.height))"
+        let key = "v\(diskFormat)|\(blurPoints)|\(dimAlpha)|\(tintAlpha)"
+            + "|\(url?.path ?? "-")|\(modified)|\(Int(pixelSize.width))x\(Int(pixelSize.height))"
             + "|\(scaling)|\(clipping)|\(fillColor)"
 
         if let cached = cache[displayID], cached.key == key { return cached.image }

@@ -94,13 +94,15 @@ cambiarlo significa perdere le impostazioni già salvate.
   `applyingGaussianBlur` + `cropped`), calcolata su un buffer ridotto a 1280 px
   sul lato lungo, poi riscalata alla dimensione in pixel dello schermo. Velo
   scuro al 18% e tinta al 3,5% sono cotti nella stessa `CGImage`. Cache per
-  `CGDirectDisplayID` con chiave `path | mtime | dimensioni | scaling | clipping |
-  fillColor`: si ricostruisce solo quando uno di questi cambia. La copia
-  sfocata finisce anche su disco in
-  `~/Library/Caches/com.aristotle.miolaunchpad/` (`wallpaper-<displayID>.png`
-  con accanto il file `.key`): il file del wallpaper si riapre solo quando la
-  chiave cambia, quindi il permesso sulla cartella che lo contiene serve una
-  volta sola.
+  `CGDirectDisplayID` con chiave `v2 | raggio | velo | tinta | path | mtime |
+  dimensioni | scaling | clipping | fillColor`: si ricostruisce solo quando uno
+  di questi cambia, quindi ritoccare sfocatura, velo o tinta rifà l'immagine. La
+  copia sfocata finisce anche su disco in
+  `~/Library/Caches/com.aristotle.miolaunchpad/`
+  (`wallpaper-v2-<displayID>.png` con accanto il file `.key`): il file del
+  wallpaper si riapre solo quando la chiave cambia, quindi il permesso sulla
+  cartella che lo contiene serve una volta sola. Il numero della versione sta
+  nel nome del file: all'avvio i file delle versioni precedenti si cancellano.
 - **Celle**: rasterizzate (`shouldRasterize` alla scala del display) quando sono
   ferme, spente durante hover, jiggle, drop e morph. Il pannello delle cartelle
   ha `shadowPath` esplicito per non far dedurre la forma dall'ombra.
