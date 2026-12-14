@@ -49,6 +49,9 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
     var folderPanel: FolderPanelController?
     var dropTargetKey: String?
     var isDragging = false
+    /// Vero durante l'animazione di apertura (0,25 s): pagine vicine e icone
+    /// aspettano, così il main resta libero per i fotogrammi.
+    var isOpening = false
     private var pendingClickPoint: NSPoint?
     private var pendingClickIndex: IndexPath?
     private var pendingClickCV: PageCollectionView?
@@ -336,7 +339,8 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
     /// Apertura: si anima SOLO la griglia (dissolvenza + scala 1.04→1, 0.25 s).
     /// Lo sfondo resta fermo: niente blur ricalcolato a ogni fotogramma.
     private func animateOpen() {
-        guard let layer = pageContainerView.layer else { return }
+        guard let layer = pageContainerView.layer, !isOpening else { return }
+        isOpening = true
         layer.opacity = 1
         layer.transform = CATransform3DIdentity
         let scale = CABasicAnimation(keyPath: "transform.scale")
@@ -349,6 +353,14 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
         group.animations = [scale, fade]
         group.duration = 0.25
         group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+            guard let self else { return }
+            self.isOpening = false
+            self.prepareNeighbors()
+            self.iconsDidLoad()
+        }
         layer.add(group, forKey: "launchpadOpen")
+        CATransaction.commit()
     }
 }

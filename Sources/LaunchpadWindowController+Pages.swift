@@ -116,12 +116,13 @@ extension LaunchpadWindowController {
 
     /// Tiene calde le pagine adiacenti: vengono costruite appena dopo il
     /// cambio pagina, così il tasto successivo non deve costruire nulla.
-    private func prepareNeighbors() {
-        guard !neighborWarmupScheduled else { return }
+    func prepareNeighbors() {
+        guard !isOpening, !neighborWarmupScheduled else { return }
         neighborWarmupScheduled = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.neighborWarmupScheduled = false
+            guard !self.isOpening else { return }
             self.warmPage(self.currentPage - 1)
             self.warmPage(self.currentPage + 1)
         }
@@ -147,7 +148,7 @@ extension LaunchpadWindowController {
     func iconsDidLoad() {
         // Se l'utente sta swipando, rimanda: niente lavoro extra sul main
         // durante un'animazione.
-        if gestureActive || isAnimatingPage {
+        if isOpening || gestureActive || isAnimatingPage {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
                 self?.iconsDidLoad()
             }
