@@ -2,6 +2,10 @@ import Cocoa
 import CoreImage
 import QuartzCore
 
+// ─────────────────────────────────────────────────────────────
+//  Scansione applicazioni
+// ─────────────────────────────────────────────────────────────
+
 final class AppScanner {
     static func scan() -> (userApps: [AppItem], systemApps: [AppItem]) {
         var mainApps: [AppItem] = []
@@ -59,7 +63,3 @@ final class AppScanner {
         return (mainApps, systemApps)
     }
 }
-
-// ─────────────────────────────────────────────────────────────
-//  Finestra + viste di base
-// ─────────────────────────────────────────────────────────────

@@ -3,6 +3,17 @@ import CoreImage
 import ImageIO
 import QuartzCore
 
+// ─────────────────────────────────────────────────────────────
+//  Sfondo: tre modalità selezionabili
+//    "wallpaper" (default) — immagine del desktop pre-sfocata UNA volta,
+//                            un solo layer opaco, nessun effetto live
+//    "glass"               — NSVisualEffectView .behindWindow storico
+//    "solid"               — gradiente scuro opaco
+//
+//  Scelta: variabile d'ambiente LAUNCHPAD_BACKGROUND_MODE (solo test),
+//  poi il default utente `backgroundMode`.
+// ─────────────────────────────────────────────────────────────
+
 final class LaunchpadBackgroundView: NSVisualEffectView {
     override func mouseDown(with event: NSEvent) {
         NotificationCenter.default.post(name: .closeLaunchpad, object: nil)

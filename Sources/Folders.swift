@@ -742,11 +742,3 @@ final class FolderPanelController: NSObject, NSCollectionViewDataSource, NSColle
     func cellDidRequestFolderMenu(folder: FolderItem, event: NSEvent) {}
     var isJiggling: Bool { false }
 }
-
-// ─────────────────────────────────────────────────────────────
-//  Barra di ricerca: capsula disegnata + campo senza bordo
-//
-//  Lo sfondo e il bordo stanno sulla capsula (non sul campo): così il
-//  testo non può “uscire” dalla forma. La cella centra verticalmente lo
-//  stesso rect per placeholder, testo digitato e field editor.
-// ─────────────────────────────────────────────────────────────

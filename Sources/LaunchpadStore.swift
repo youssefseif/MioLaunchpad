@@ -2,6 +2,11 @@ import Cocoa
 import CoreImage
 import QuartzCore
 
+// ─────────────────────────────────────────────────────────────
+//  Persistenza: ~/.classic_launchpad_state.json
+//  Solo percorsi e nomi: le icone restano nella IconStore.
+// ─────────────────────────────────────────────────────────────
+
 final class LaunchpadStore {
     static let shared = LaunchpadStore()
 
@@ -107,7 +112,3 @@ final class LaunchpadStore {
         return SavedState(version: 1, user: entries, system: [])
     }
 }
-
-// ─────────────────────────────────────────────────────────────
-//  Scansione applicazioni
-// ─────────────────────────────────────────────────────────────

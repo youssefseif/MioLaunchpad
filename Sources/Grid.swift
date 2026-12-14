@@ -2,6 +2,14 @@ import Cocoa
 import CoreImage
 import QuartzCore
 
+// ─────────────────────────────────────────────────────────────
+//  Barra di ricerca: capsula disegnata + campo senza bordo
+//
+//  Lo sfondo e il bordo stanno sulla capsula (non sul campo): così il
+//  testo non può “uscire” dalla forma. La cella centra verticalmente lo
+//  stesso rect per placeholder, testo digitato e field editor.
+// ─────────────────────────────────────────────────────────────
+
 final class PageCollectionView: NSCollectionView {
     var pageIndex: Int = 0
     override func mouseDown(with event: NSEvent) {
@@ -642,19 +650,3 @@ final class SearchCapsuleView: NSView {
         window?.makeFirstResponder(field)
     }
 }
-
-// ─────────────────────────────────────────────────────────────
-//  Controller principale
-// ─────────────────────────────────────────────────────────────
-
-/// Gruppo di una pagina/entry: "Le tue app" oppure "App di sistema".
-// ─────────────────────────────────────────────────────────────
-//  Sfondo: tre modalità selezionabili
-//    "wallpaper" (default) — immagine del desktop pre-sfocata UNA volta,
-//                            un solo layer opaco, nessun effetto live
-//    "glass"               — NSVisualEffectView .behindWindow storico
-//    "solid"               — gradiente scuro opaco
-//
-//  Scelta: variabile d'ambiente LAUNCHPAD_BACKGROUND_MODE (solo test),
-//  poi il default utente `backgroundMode`.
-// ─────────────────────────────────────────────────────────────

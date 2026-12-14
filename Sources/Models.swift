@@ -44,8 +44,3 @@ enum LaunchpadEntry {
     case app(AppItem)
     case folder(FolderItem)
 }
-
-// ─────────────────────────────────────────────────────────────
-//  Persistenza: ~/.classic_launchpad_state.json
-//  Solo percorsi e nomi: le icone restano nella IconStore.
-// ─────────────────────────────────────────────────────────────

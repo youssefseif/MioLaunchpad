@@ -14,8 +14,12 @@ import QuartzCore
 //  - Cartelle: trascina un'icona sopra un'altra per crearne una
 //  - Drag & drop per riordinare, layout salvato su disco
 //  - Jiggle con tasto ⌥ + badge × per cestinare le app
-//  - Icone grandi (7×6), hover con zoom, animazione di lancio
+//  - Icone grandi (7×6), hover con riquadro scuro, animazione di lancio
 //  - Tastiera completa: frecce + Invio, pallini cliccabili
+// ─────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────
+//  AppDelegate + main
 // ─────────────────────────────────────────────────────────────
 
 final class AppDelegate: NSObject, NSApplicationDelegate {

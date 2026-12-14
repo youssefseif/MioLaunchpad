@@ -2,6 +2,10 @@ import Cocoa
 import CoreImage
 import QuartzCore
 
+// ─────────────────────────────────────────────────────────────
+//  Finestra + viste di base
+// ─────────────────────────────────────────────────────────────
+
 final class LaunchpadWindow: NSWindow {
     // Catch-all: ogni evento destinato alla finestra passa di qui prima di
     // arrivare alle view. È l'unico punto in cui lo scroll del trackpad non

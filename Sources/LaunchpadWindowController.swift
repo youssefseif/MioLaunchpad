@@ -2,10 +2,15 @@ import Cocoa
 import CoreImage
 import QuartzCore
 
+/// Gruppo di una pagina/entry: "Le tue app" oppure "App di sistema".
 private enum EntryGroup {
     case user
     case system
 }
+
+// ─────────────────────────────────────────────────────────────
+//  Controller principale
+// ─────────────────────────────────────────────────────────────
 
 final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
                                        NSCollectionViewDataSource, NSCollectionViewDelegateFlowLayout,
@@ -1665,7 +1670,3 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
         }
     }
 }
-
-// ─────────────────────────────────────────────────────────────
-//  AppDelegate + main
-// ─────────────────────────────────────────────────────────────
