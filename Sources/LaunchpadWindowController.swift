@@ -273,6 +273,26 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
         originalPages = pages
         if !isSearching { allPages = originalPages }
         pageCacheDirty = true
+        updateHoverTitleWidth()
+    }
+
+    /// Misura il titolo più lungo fra le voci visibili: il riquadro del hover
+    /// si allarga fino a contenerlo, senza andare a capo.
+    private func updateHoverTitleWidth() {
+        let font = NSFont.systemFont(ofSize: 13, weight: .regular)
+        let attrs: [NSAttributedString.Key: Any] = [.font: font]
+        var widest: CGFloat = 0
+        for page in allPages {
+            for entry in page {
+                let name: String
+                switch entry {
+                case .app(let app): name = app.name
+                case .folder(let folder): name = folder.name
+                }
+                widest = max(widest, (name as NSString).size(withAttributes: attrs).width)
+            }
+        }
+        AppCell.hoverTitleWidth = ceil(widest)
     }
 
     /// Salva e ridisegna dopo una modifica a ordine/cartelle.
@@ -1266,6 +1286,7 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
             }
             if searchPages.isEmpty { searchPages = [[]] }
             allPages = searchPages
+            updateHoverTitleWidth()
             currentPage = 0
             selectedPath = matches.first.map { $0.path }
             emptyLabel.stringValue = "Nessun risultato per “\(searchField.stringValue)”"

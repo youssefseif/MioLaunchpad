@@ -178,6 +178,8 @@ protocol AppCellDelegate: AnyObject {
 // ─────────────────────────────────────────────────────────────
 
 final class AppCell: NSCollectionViewItem {
+    /// Larghezza del titolo più lungo della griglia: la usa il riquadro hover.
+    static var hoverTitleWidth: CGFloat = 0
     weak var delegate: AppCellDelegate?
     private let iconView = NSImageView()
     private let folderView = FolderIconView()
@@ -289,7 +291,9 @@ final class AppCell: NSCollectionViewItem {
         dropBackdrop.frame = dropBackdropFrame
         dropBackdrop.layer?.cornerRadius = dropBackdropFrame.width * 0.22
         nameLabel.font = NSFont.systemFont(ofSize: 13, weight: .regular)
-        nameLabel.frame = NSRect(x: 4, y: labelY, width: width - 8, height: labelHeight)
+        let labelWidth = max(width - 8, AppCell.hoverTitleWidth + 6)
+        nameLabel.frame = NSRect(x: (width - labelWidth) / 2, y: labelY,
+                                 width: labelWidth, height: labelHeight)
         // Il riquadro del hover comprende icona e nome.
         hoverBackdrop.frame = hoverBackdropFrame
         hoverBackdrop.layer?.cornerRadius = 14
@@ -401,11 +405,12 @@ final class AppCell: NSCollectionViewItem {
         return scaledIconFrame.insetBy(dx: -pad, dy: -pad)
     }
 
-    /// Riquadro del hover: contiene icona e nome, largo quanto serve al testo.
+    /// Riquadro del hover: contiene icona e nome. La larghezza è quella del
+    /// titolo più lungo della griglia, così nessun nome va a capo.
     private var hoverBackdropFrame: NSRect {
         let cellWidth = view.bounds.width
-        let textWidth = nameLabel.intrinsicContentSize.width + 14
-        let width = min(max(baseIconFrame.width + 8, textWidth), cellWidth - 8)
+        let textWidth = max(nameLabel.intrinsicContentSize.width, AppCell.hoverTitleWidth) + 14
+        let width = max(baseIconFrame.width + 8, textWidth)
         let bottom: CGFloat = 2
         let top = baseIconFrame.maxY + 6
         return NSRect(x: (cellWidth - width) / 2, y: bottom,
