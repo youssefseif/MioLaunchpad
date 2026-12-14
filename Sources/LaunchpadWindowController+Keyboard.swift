@@ -52,7 +52,7 @@ extension LaunchpadWindowController {
         }
     }
 
-    func moveSelectionOrPage(keyCode: UInt16) {
+    private func moveSelectionOrPage(keyCode: UInt16) {
         let items = allPages[currentPage]
         if selectedPath == nil {
             if keyCode == 123 { turnPage(direction: -1); return }
@@ -90,7 +90,7 @@ extension LaunchpadWindowController {
 
     /// Auto-repeat della freccia: la pagina avanza a passi regolari finché
     /// il tasto resta giù. Gli eventi di ripetizione non accumulano turni.
-    func continueKeyRepeat(_ keyCode: UInt16) {
+    private func continueKeyRepeat(_ keyCode: UInt16) {
         keyRepeatDirection = keyCode == 123 ? -1 : 1
         lastKeyRepeatEvent = ProcessInfo.processInfo.systemUptime
         guard keyRepeatTimer == nil else { return }

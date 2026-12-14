@@ -18,9 +18,9 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
     /// Radice dei contenuti (spazio coordinate di menu, pannelli, hit test).
     var backgroundView: NSView!
     /// Solo in modalità "glass": il vecchio NSVisualEffectView.
-    var glassBackground: LaunchpadBackgroundView?
-    var solidBackdrop: SolidBackdropView?
-    var wallpaperBackdrop: WallpaperBackdropView?
+    private var glassBackground: LaunchpadBackgroundView?
+    private var solidBackdrop: SolidBackdropView?
+    private var wallpaperBackdrop: WallpaperBackdropView?
     var pageContainerView: NSView!
     var stripView: NSView!
     var dotsStackView: NSStackView!
@@ -29,7 +29,7 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
     var leftArrow: ArrowView!
     var rightArrow: ArrowView!
     var searchField: NSTextField!
-    var searchCapsule: SearchCapsuleView!
+    private var searchCapsule: SearchCapsuleView!
 
     var currentPage = 0
     var allPages: [[LaunchpadEntry]] = [[]]
@@ -47,9 +47,9 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
     var folderPanel: FolderPanelController?
     var dropTargetKey: String?
     var isDragging = false
-    var pendingClickPoint: NSPoint?
-    var pendingClickIndex: IndexPath?
-    var pendingClickCV: PageCollectionView?
+    private var pendingClickPoint: NSPoint?
+    private var pendingClickIndex: IndexPath?
+    private var pendingClickCV: PageCollectionView?
 
     // — Motore di paginazione —
     // Le pagine sono costruite UNA volta e affiancate in un "nastro": durante
@@ -192,7 +192,7 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
     }
 
 
-    func setupUI(screenRect: NSRect) {
+    private func setupUI(screenRect: NSRect) {
         guard let window = self.window else { return }
         let visible = window.convertFromScreen(window.screen?.visibleFrame ?? screenRect)
         let width = screenRect.width
@@ -333,7 +333,7 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
 
     /// Apertura: si anima SOLO la griglia (dissolvenza + scala 1.04→1, 0.25 s).
     /// Lo sfondo resta fermo: niente blur ricalcolato a ogni fotogramma.
-    func animateOpen() {
+    private func animateOpen() {
         guard let layer = pageContainerView.layer else { return }
         layer.opacity = 1
         layer.transform = CATransform3DIdentity

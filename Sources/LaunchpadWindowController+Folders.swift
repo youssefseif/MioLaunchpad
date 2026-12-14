@@ -57,7 +57,7 @@ extension LaunchpadWindowController {
 
     /// Icona di una cartella nella griglia corrente, in coordinate di
     /// `backgroundView`, insieme alla cella che la disegna.
-    func folderIconLocation(_ id: UUID) -> (rect: NSRect, cell: AppCell)? {
+    private func folderIconLocation(_ id: UUID) -> (rect: NSRect, cell: AppCell)? {
         guard let cv = collectionView, currentPage >= 0, currentPage < allPages.count else { return nil }
         let key = "folder:" + id.uuidString
         guard let idx = allPages[currentPage].firstIndex(where: { entryKey($0) == key }),
@@ -90,14 +90,14 @@ extension LaunchpadWindowController {
         menu.popUp(positioning: nil, at: point, in: backgroundView)
     }
 
-    @objc func renameFolderFromMenu(_ sender: NSMenuItem) {
+    @objc private func renameFolderFromMenu(_ sender: NSMenuItem) {
         guard let id = UUID(uuidString: sender.representedObject as? String ?? ""),
               let folder = folder(withID: id) else { return }
         if folderPanel == nil { openFolderPanel(folder) }
         DispatchQueue.main.async { self.folderPanel?.beginRename() }
     }
 
-    @objc func dissolveFolderFromMenu(_ sender: NSMenuItem) {
+    @objc private func dissolveFolderFromMenu(_ sender: NSMenuItem) {
         guard let id = UUID(uuidString: sender.representedObject as? String ?? "") else { return }
         dissolveFolder(id)
     }

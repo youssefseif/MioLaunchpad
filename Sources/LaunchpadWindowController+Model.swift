@@ -78,7 +78,7 @@ extension LaunchpadWindowController {
     /// Impagina i due gruppi (42 per pagina): prima "Le tue app", poi le app
     /// di sistema, che iniziano sempre su una pagina nuova. `systemStartIndex`
     /// è il confine fra i due gruppi e viene ricalcolato a ogni modifica.
-    func buildPages() {
+    private func buildPages() {
         let size = GridMetrics.pageSize
         func chunks(_ list: [LaunchpadEntry]) -> [[LaunchpadEntry]] {
             stride(from: 0, to: list.count, by: size).map {
@@ -164,7 +164,7 @@ extension LaunchpadWindowController {
         return nil
     }
 
-    func folderLocation(withID id: UUID) -> (group: EntryGroup, index: Int)? {
+    private func folderLocation(withID id: UUID) -> (group: EntryGroup, index: Int)? {
         for group in [EntryGroup.user, .system] {
             if let index = entries(in: group).firstIndex(where: {
                 if case .folder(let folder) = $0 { return folder.id == id }
@@ -176,7 +176,7 @@ extension LaunchpadWindowController {
         return nil
     }
 
-    func locationOfTopLevel(path: String) -> (group: EntryGroup, index: Int)? {
+    private func locationOfTopLevel(path: String) -> (group: EntryGroup, index: Int)? {
         for group in [EntryGroup.user, .system] {
             if let index = entries(in: group).firstIndex(where: {
                 if case .app(let app) = $0 { return app.path == path }

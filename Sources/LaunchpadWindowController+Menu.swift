@@ -41,12 +41,12 @@ extension LaunchpadWindowController {
         menu.popUp(positioning: nil, at: point, in: backgroundView)
     }
 
-    @objc func toggleJiggle() { setJiggle(!jiggling) }
+    @objc private func toggleJiggle() { setJiggle(!jiggling) }
     @objc func rescan() {
         rebuildModel()
         reloadCurrentPage()
     }
-    @objc func resetLayout() {
+    @objc private func resetLayout() {
         LaunchpadStore.shared.reset()
         rebuildModel()
         reloadCurrentPage()

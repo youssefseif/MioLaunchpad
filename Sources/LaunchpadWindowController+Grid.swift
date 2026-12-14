@@ -82,13 +82,13 @@ extension LaunchpadWindowController {
         return pb
     }
 
-    func draggedKey(_ info: NSDraggingInfo) -> String? {
+    private func draggedKey(_ info: NSDraggingInfo) -> String? {
         (info.draggingPasteboard.readObjects(forClasses: [NSPasteboardItem.self], options: nil)
             as? [NSPasteboardItem])?.first?.string(forType: .string)
     }
 
     /// Solo un'app può essere messa SOPRA qualcosa (crea/aggiunge a cartella).
-    func canDrop(_ key: String, on target: LaunchpadEntry) -> Bool {
+    private func canDrop(_ key: String, on target: LaunchpadEntry) -> Bool {
         guard !key.hasPrefix("folder:"), itemByPath[key] != nil else { return false }
         switch target {
         case .app(let app): return app.path != key
@@ -96,7 +96,7 @@ extension LaunchpadWindowController {
         }
     }
 
-    func setDropTarget(_ key: String?) {
+    private func setDropTarget(_ key: String?) {
         guard key != dropTargetKey else { return }
         dropTargetKey = key
         for (page, host) in pagesByIndex {
@@ -139,7 +139,7 @@ extension LaunchpadWindowController {
 
     /// Cuore di acceptDrop, identico per le pagine utente e di sistema.
     @discardableResult
-    func performDrop(key: String, page: Int, item: Int,
+    private func performDrop(key: String, page: Int, item: Int,
                              operation: NSCollectionView.DropOperation) -> Bool {
         guard let target = absoluteIndex(page: page, item: item) else { return false }
         if operation == .on, item < allPages[page].count {
@@ -162,7 +162,7 @@ extension LaunchpadWindowController {
     /// Sposta un'app o una cartella (per chiave) all'indice assoluto indicato,
     /// anche cambiando gruppo se il bersaglio è nell'altro.
     @discardableResult
-    func moveEntry(key: String, to target: (group: EntryGroup, index: Int)) -> Bool {
+    private func moveEntry(key: String, to target: (group: EntryGroup, index: Int)) -> Bool {
         guard let from = locationOfEntry(key: key) else { return false }
         var source = entries(in: from.group)
         let entry = source.remove(at: from.index)

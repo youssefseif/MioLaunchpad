@@ -12,7 +12,7 @@ extension LaunchpadWindowController {
     }
 
     /// Cursore e selezione bianchi: nessuna barra blu nel campo di ricerca.
-    func styleFieldEditor() {
+    private func styleFieldEditor() {
         guard let editor = searchField.currentEditor() as? NSTextView else { return }
         editor.drawsBackground = false
         editor.textColor = .white

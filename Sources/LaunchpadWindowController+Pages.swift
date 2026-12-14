@@ -19,7 +19,7 @@ extension LaunchpadWindowController {
 
     /// Margini della griglia: compatti per lasciare spazio a icona e nome
     /// su due righe dentro ogni cella.
-    var gridInsets: NSEdgeInsets {
+    private var gridInsets: NSEdgeInsets {
         let side = pageWidth * 0.08
         return NSEdgeInsets(top: 14, left: side, bottom: 14, right: side)
     }
@@ -31,7 +31,7 @@ extension LaunchpadWindowController {
     }
 
     /// Crea la pagina `index` e la aggancia al nastro, senza caricare le celle.
-    func makePageHost(_ index: Int) -> PageHostView {
+    private func makePageHost(_ index: Int) -> PageHostView {
         let host = PageHostView(pageIndex: index,
                                 frame: NSRect(x: CGFloat(index) * pageWidth, y: 0,
                                               width: pageWidth, height: pageHeight),
@@ -99,7 +99,7 @@ extension LaunchpadWindowController {
 
     /// Precostruisce una pagina adiacente in idle: la view nasce subito, le
     /// celle si materializzano al giro successivo del runloop.
-    func warmPage(_ index: Int) {
+    private func warmPage(_ index: Int) {
         guard index >= 0, index < allPages.count,
               pagesByIndex[index] == nil else { return }
         let host = makePageHost(index)
@@ -113,7 +113,7 @@ extension LaunchpadWindowController {
 
     /// Tiene calde le pagine adiacenti: vengono costruite appena dopo il
     /// cambio pagina, così il tasto successivo non deve costruire nulla.
-    func prepareNeighbors() {
+    private func prepareNeighbors() {
         guard !neighborWarmupScheduled else { return }
         neighborWarmupScheduled = true
         DispatchQueue.main.async { [weak self] in
@@ -124,7 +124,7 @@ extension LaunchpadWindowController {
         }
     }
 
-    func requestIcons(forPage index: Int) {
+    private func requestIcons(forPage index: Int) {
         guard index >= 0, index < allPages.count else { return }
         var paths: [String] = []
         for cell in allPages[index] {
@@ -162,7 +162,7 @@ extension LaunchpadWindowController {
         }
     }
 
-    func refreshIconsIfStale(_ index: Int) {
+    private func refreshIconsIfStale(_ index: Int) {
         guard let host = pagesByIndex[index], host.iconsStale else { return }
         host.iconsStale = false
         // Solo le immagini delle celle già visibili: niente reloadData.
@@ -194,7 +194,7 @@ extension LaunchpadWindowController {
 
     /// Muove il nastro con Core Animation partendo da ciò che si vede ORA
     /// (presentation layer): interrompere un turno non produce salti.
-    func animateStrip(to targetOffset: CGFloat, duration: CFTimeInterval) {
+    private func animateStrip(to targetOffset: CGFloat, duration: CFTimeInterval) {
         guard let layer = stripView.layer else {
             isAnimatingPage = false
             applyOffset(targetOffset)

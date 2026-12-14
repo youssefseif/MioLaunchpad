@@ -52,7 +52,7 @@ extension LaunchpadWindowController {
         // chiudere un gesto in corso.
     }
 
-    func beginGesture() {
+    private func beginGesture() {
         stopKeyRepeat()
         cancelPageAnimation()
         // Se un'animazione era in corso, riallineati alla pagina corrente.
@@ -66,7 +66,7 @@ extension LaunchpadWindowController {
 
     /// Se il sistema smette di mandare eventi senza .ended, il gesto
     /// viene comunque chiuso (altrimenti resterebbe appeso a metà).
-    func restartGestureWatchdog() {
+    private func restartGestureWatchdog() {
         gestureTimer?.invalidate()
         let t = Timer(timeInterval: 0.25, repeats: false) { [weak self] _ in
             guard let self, self.gestureActive else { return }
@@ -78,7 +78,7 @@ extension LaunchpadWindowController {
 
     /// La pagina segue le dita. Il trascinamento è limitato alla pagina
     /// adiacente (una sola pagina per gesto) con rimbalzo elastico ai bordi.
-    func trackDrag() {
+    private func trackDrag() {
         guard gestureActive else { return }
         restartGestureWatchdog()
         var raw = gestureStartOffset - gestureDx
@@ -91,7 +91,7 @@ extension LaunchpadWindowController {
         applyOffset(rubberBand(raw))
     }
 
-    func endGesture() {
+    private func endGesture() {
         guard gestureActive else { return }
         gestureActive = false
         gestureTimer?.invalidate()
@@ -106,7 +106,7 @@ extension LaunchpadWindowController {
         snapToPage(target, animated: true)
     }
 
-    func discreteScroll(_ event: NSEvent, dx: CGFloat) {
+    private func discreteScroll(_ event: NSEvent, dx: CGFloat) {
         let now = ProcessInfo.processInfo.systemUptime
         guard now - lastDiscreteScroll > 0.28, abs(dx) > 2.5 else { return }
         lastDiscreteScroll = now
