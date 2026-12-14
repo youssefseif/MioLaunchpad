@@ -288,10 +288,11 @@ final class AppCell: NSCollectionViewItem {
         folderView.frame = baseIconFrame
         dropBackdrop.frame = dropBackdropFrame
         dropBackdrop.layer?.cornerRadius = dropBackdropFrame.width * 0.22
-        hoverBackdrop.frame = hoverBackdropFrame
-        hoverBackdrop.layer?.cornerRadius = hoverBackdropFrame.width * 0.24
         nameLabel.font = NSFont.systemFont(ofSize: 13, weight: .regular)
         nameLabel.frame = NSRect(x: 4, y: labelY, width: width - 8, height: labelHeight)
+        // Il riquadro del hover comprende icona e nome.
+        hoverBackdrop.frame = hoverBackdropFrame
+        hoverBackdrop.layer?.cornerRadius = 14
         badge.frame = NSRect(x: baseIconFrame.minX - 4, y: baseIconFrame.maxY - 20, width: 20, height: 20)
         updateRasterization()
     }
@@ -400,10 +401,9 @@ final class AppCell: NSCollectionViewItem {
         return scaledIconFrame.insetBy(dx: -pad, dy: -pad)
     }
 
-    /// Riquadro del hover: un po' più grande dell'icona, angoli arrotondati.
+    /// Riquadro del hover: icona più nome, con un piccolo margine.
     private var hoverBackdropFrame: NSRect {
-        baseIconFrame.insetBy(dx: -baseIconFrame.width * 0.10,
-                              dy: -baseIconFrame.height * 0.10)
+        baseIconFrame.union(nameLabel.frame).insetBy(dx: -4, dy: -6)
     }
 
     /// Bersaglio del drag: sfondo bianco discreto e icona a 1.08, senza blu.
