@@ -100,6 +100,9 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
 
         // Una sola scansione: metadati sul main (veloce), icone in background.
         rebuildModel()
+        // Le icone partono subito, prima di costruire la finestra: il tempo
+        // di caricarle in background si sovrappone al resto dell'avvio.
+        startIconPreload()
         setupUI(screenRect: screenRect)
 
         // Catch-all sulla finestra: lo scroll arriva qui SEMPRE, qualunque
@@ -190,9 +193,6 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
             self.activate(self.allPages[page][ip.item], cell: cv.item(at: ip) as? AppCell)
             return event
         }
-
-        // Le icone si caricano in background: la finestra è già visibile.
-        startIconPreload()
 
     }
 

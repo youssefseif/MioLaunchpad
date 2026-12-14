@@ -148,7 +148,7 @@ extension LaunchpadWindowController {
     func iconsDidLoad() {
         // Se l'utente sta swipando, rimanda: niente lavoro extra sul main
         // durante un'animazione.
-        if isOpening || gestureActive || isAnimatingPage {
+        if gestureActive || isAnimatingPage {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
                 self?.iconsDidLoad()
             }
