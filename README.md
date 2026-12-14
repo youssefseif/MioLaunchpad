@@ -49,7 +49,7 @@ La pagina delle app di sistema, sopra il wallpaper sfocato.
 
 ## Requisiti e compilazione
 
-Se non vuoi compilare, il bundle pronto è nella [release v2.0](https://github.com/youssefseif/MioLaunchpad/releases/latest):
+Se non vuoi compilare, il bundle pronto è nella [release v2.1](https://github.com/youssefseif/MioLaunchpad/releases/latest):
 scarica lo zip, scompattalo e sposta l'app dove vuoi. Quella build è arm64,
 quindi solo Apple Silicon.
 
