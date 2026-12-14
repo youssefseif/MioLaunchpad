@@ -2,6 +2,9 @@ import Cocoa
 import CoreImage
 import QuartzCore
 
+// ─────────────────────────────────────────────────────────────
+//  Controller — cestino, pannello cartella, menu cartella
+// ─────────────────────────────────────────────────────────────
 extension LaunchpadWindowController {
 
     func cellDidRequestDelete(app: AppItem) {

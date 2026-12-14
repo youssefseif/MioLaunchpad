@@ -244,7 +244,8 @@ enum WallpaperBackground {
     }
 }
 
-/// Sfondo statico: si comporta come il vecchio material per i click.
+/// Unico gestore dei click sullo sfondo (solid, wallpaper e velo della
+/// modalità glass): click = chiude, click destro = menu contestuale.
 class StaticBackdropView: NSView {
     override func mouseDown(with event: NSEvent) {
         NotificationCenter.default.post(name: .closeLaunchpad, object: nil)

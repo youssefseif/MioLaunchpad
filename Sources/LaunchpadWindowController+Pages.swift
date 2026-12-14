@@ -2,6 +2,9 @@ import Cocoa
 import CoreImage
 import QuartzCore
 
+// ─────────────────────────────────────────────────────────────
+//  Controller — pagine: nastro, icone in background, animazioni
+// ─────────────────────────────────────────────────────────────
 extension LaunchpadWindowController {
 
     // ─────────────────────────────────────────────────────────

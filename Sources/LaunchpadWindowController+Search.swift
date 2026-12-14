@@ -2,6 +2,9 @@ import Cocoa
 import CoreImage
 import QuartzCore
 
+// ─────────────────────────────────────────────────────────────
+//  Controller — ricerca incrementale e jiggle
+// ─────────────────────────────────────────────────────────────
 extension LaunchpadWindowController {
 
     func focusSearch() {

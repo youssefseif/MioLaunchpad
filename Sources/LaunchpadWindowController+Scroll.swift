@@ -2,6 +2,9 @@ import Cocoa
 import CoreImage
 import QuartzCore
 
+// ─────────────────────────────────────────────────────────────
+//  Controller — scroll e swipe, frecce, pallini, etichette
+// ─────────────────────────────────────────────────────────────
 extension LaunchpadWindowController {
 
     // ─────────────────────────────────────────────────────────

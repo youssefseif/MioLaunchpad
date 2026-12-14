@@ -2,6 +2,9 @@ import Cocoa
 import CoreImage
 import QuartzCore
 
+// ─────────────────────────────────────────────────────────────
+//  Controller — tastiera: frecce, Invio, Esc e ripetizione
+// ─────────────────────────────────────────────────────────────
 extension LaunchpadWindowController {
 
     // — Tastiera: frecce navigano la griglia, Invio lancia, Esc chiude a strati —

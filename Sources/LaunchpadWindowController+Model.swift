@@ -2,6 +2,9 @@ import Cocoa
 import CoreImage
 import QuartzCore
 
+// ─────────────────────────────────────────────────────────────
+//  Controller — modello: scansione, pagine, chiavi e cartelle
+// ─────────────────────────────────────────────────────────────
 extension LaunchpadWindowController {
 
     // — Costruzione modello: scansione + stato salvato uniti —

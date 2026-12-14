@@ -2,6 +2,9 @@ import Cocoa
 import CoreImage
 import QuartzCore
 
+// ─────────────────────────────────────────────────────────────
+//  Controller — lancio app, menu contestuale, chiusura
+// ─────────────────────────────────────────────────────────────
 extension LaunchpadWindowController {
 
     // — Lancio app con animazione —

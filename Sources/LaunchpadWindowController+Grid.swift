@@ -2,6 +2,9 @@ import Cocoa
 import CoreImage
 import QuartzCore
 
+// ─────────────────────────────────────────────────────────────
+//  Controller — data source, selezione, drag & drop
+// ─────────────────────────────────────────────────────────────
 extension LaunchpadWindowController {
 
     // — DataSource / Delegate (ogni pagina ha la sua collection view) —

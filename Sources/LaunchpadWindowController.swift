@@ -9,7 +9,9 @@ enum EntryGroup {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  Controller principale
+//  Controller principale: proprietà, init, setupUI, animateOpen.
+//  Il resto sta nelle estensioni +Model, +Pages, +Scroll, +Keyboard,
+//  +Search, +Folders, +Menu, +Grid.
 // ─────────────────────────────────────────────────────────────
 
 final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
