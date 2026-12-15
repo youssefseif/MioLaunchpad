@@ -358,7 +358,6 @@ final class LaunchpadWindowController: NSWindowController, NSTextFieldDelegate,
             guard let self else { return }
             self.isOpening = false
             self.prepareNeighbors()
-            self.iconsDidLoad()
         }
         layer.add(group, forKey: "launchpadOpen")
         CATransaction.commit()
